@@ -22,9 +22,11 @@ export interface DrugInfo {
 }
 
 export interface GuidelineUpdate {
+  id?: string;
   title: string;
   category: string;
   whatChanged: string;
+  summary?: string; // 3-line Arabic summary
   oldValue: string;
   newValue: string;
   source: string;
@@ -64,6 +66,47 @@ export interface Patient {
   notes: string;
   createdAt: string;
   visits: PatientVisit[];
+}
+
+export type ExamResultStatus = 'مرتفعة' | 'منخفضة' | 'طبيعية';
+
+export interface ExamItem {
+  nameAr: string;
+  resultValue: string;
+  normalRange: string;
+  status: ExamResultStatus;
+  explanation: string;
+  isCritical: boolean;
+}
+
+export interface MedicalExamRecord {
+  id: string;
+  patientRef: string;
+  patientLabel?: string; // Local-only display label (never written to Firestore)
+  examDate: string; // YYYY-MM-DD
+  examType: string;
+  filesCount: number;
+  thinkingLevelUsed: 'MEDIUM' | 'HIGH';
+  criticalFlag: boolean;
+  criticalAlert: string;
+  items: ExamItem[];
+  summaryText: string;
+  localImageIds: string[];
+  syncedToFirestore?: boolean;
+  createdAtIso: string;
+}
+
+export interface StoredLocalMedia {
+  id: string;
+  patientRef: string;
+  examDate: string;
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+  base64: string;
+  originalSizeKB: number;
+  compressedSizeKB: number;
+  createdAt: string;
 }
 
 export type ValidationLevel = 'restricted' | 'stale' | 'warning' | 'verified';

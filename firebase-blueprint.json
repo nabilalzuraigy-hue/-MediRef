@@ -1,0 +1,229 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Doctor profile and trial/subscription metadata (strictly PII-isolated per owner).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the doctor."
+        },
+        "doctorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the doctor."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Doctor phone number."
+        },
+        "trialStart": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40,
+          "description": "ISO timestamp when trial began."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["uid", "doctorName", "phone", "trialStart", "updatedAt"]
+    },
+    "MedicalExam": {
+      "title": "MedicalExam",
+      "description": "De-identified medical exam text result (up to 5 compressed images or 5 PDF pages per patient per day stored locally on device, text saved in Firestore).",
+      "type": "object",
+      "properties": {
+        "doctorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner doctor UID."
+        },
+        "patientRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Anonymized local patient reference ID (no PII/name stored)."
+        },
+        "examDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Date of the exam (YYYY-MM-DD)."
+        },
+        "examType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Selected category of lab or imaging exam."
+        },
+        "filesCount": {
+          "type": "integer",
+          "description": "Number of images or PDF pages in this exam (1 to 5)."
+        },
+        "thinkingLevelUsed": {
+          "type": "string",
+          "enum": ["MEDIUM", "HIGH"],
+          "description": "Gemini thinking level used (MEDIUM default, HIGH only for critical/dangerous findings)."
+        },
+        "criticalFlag": {
+          "type": "boolean",
+          "description": "Whether critical and dangerous values were detected."
+        },
+        "criticalAlert": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Red alert message for critical findings."
+        },
+        "items": {
+          "type": "array",
+          "description": "Parsed structured lab/exam findings (max 30 items)."
+        },
+        "summaryText": {
+          "type": "string",
+          "maxLength": 15000,
+          "description": "Arabic plain-language summary and trusted sources."
+        },
+        "localImageIds": {
+          "type": "array",
+          "description": "Device-local IndexedDB IDs for compressed images (max 5)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "doctorUid",
+        "patientRef",
+        "examDate",
+        "examType",
+        "filesCount",
+        "thinkingLevelUsed",
+        "criticalFlag",
+        "criticalAlert",
+        "items",
+        "summaryText",
+        "localImageIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WeeklyUpdate": {
+      "title": "WeeklyUpdate",
+      "description": "Weekly global medical guideline updates, new drugs, protocols, and WHO warnings summarized in 3 Arabic lines.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 250,
+          "description": "Arabic title of the medical update."
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Category (new drug, protocol, WHO warning, lab value change)."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500,
+          "description": "Three-line Arabic summary of the update."
+        },
+        "oldValue": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Previous reference value or rule if modified."
+        },
+        "newValue": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "New reference value or rule if modified."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Approved clinical source (WHO, FDA, EMA, AHA, ACC, ADA, KDIGO, GINA, GOLD, ESC, ACR, Mayo, Cleveland)."
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Official HTTPS source URL."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Publication date (YYYY-MM-DD)."
+        },
+        "labName": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional offline lab reference name updated by this guideline."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the doctor syncing the update."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "title",
+        "category",
+        "summary",
+        "oldValue",
+        "newValue",
+        "source",
+        "sourceUrl",
+        "date",
+        "labName",
+        "createdBy",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private doctor registration profile isolated per owner UID."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/MedicalExam" },
+      "description": "De-identified lab and imaging analysis results saved per doctor and anonymized patientRef/day."
+    },
+    "/weekly_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/WeeklyUpdate" },
+      "description": "Weekly global medical updates (new drugs, treatment protocols, WHO warnings) summarized in Arabic."
+    }
+  }
+}

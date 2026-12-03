@@ -25,6 +25,8 @@ import { PatientsScreen } from './components/PatientsScreen';
 import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth, isFirebaseConfigured, signInWithGoogle, signOutFirebase } from './firebase';
 import { GuidelineUpdateService, TrialService } from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';
 
@@ -38,10 +40,10 @@ const NAV_ITEMS: {
   { id: 'analyze', label: 'تحليل حالة', icon: BrainCircuit, iconColor: 'text-teal-600' },
   { id: 'library', label: 'المكتبة', icon: FlaskConical, iconColor: 'text-sky-600' },
   { id: 'drugs', label: 'الأدوية', icon: Pill, iconColor: 'text-orange-600' },
-  { id: 'imaging', label: 'الأشعة', icon: FileScan, iconColor: 'text-purple-600' },
+  { id: 'imaging', label: 'الأشعة والفحوصات', icon: FileScan, iconColor: 'text-purple-600' },
   { id: 'patients', label: 'مرضاي', icon: Users, iconColor: 'text-emerald-600' },
   { id: 'calculators', label: 'حاسبات', icon: Calculator, iconColor: 'text-indigo-600' },
-  { id: 'news', label: 'الجديد', icon: Newspaper, iconColor: 'text-amber-600' },
+  { id: 'news', label: 'التحديثات الأسبوعية', icon: Newspaper, iconColor: 'text-amber-600' },
 ];
 
 export function App() {
@@ -76,10 +78,26 @@ export function App() {
   const [latestUpdates, setLatestUpdates] = useState<GuidelineUpdate[]>(() =>
     GuidelineUpdateService.getSavedUpdates().slice(0, 2)
   );
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(
+    () => auth?.currentUser ?? null
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => setShowSplash(false), 1100);
     return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!auth) return;
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      if (user) {
+        void GuidelineUpdateService.syncFromFirestore().then(() => {
+          syncUpdatesState();
+        });
+      }
+    });
+    return () => unsub();
   }, []);
 
   const syncAccountState = () => {
@@ -239,15 +257,41 @@ export function App() {
             </button>
           </nav>
 
-          <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-1">
-            <p className="font-bold text-slate-900 truncate">أهلا بك {doctorName}</p>
-            <p className="font-mono tabular-nums text-slate-500">
-              {isSubscribed
-                ? 'حساب مفعل'
-                : offlineLocked
-                ? 'الوضع الأوفلاين المجاني'
-                : `تجربة مجانية · باقي ${daysLeft} يوم`}
-            </p>
+          <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-2">
+            <div>
+              <p className="font-bold text-slate-900 truncate">أهلا بك {doctorName}</p>
+              <p className="font-mono tabular-nums text-slate-500">
+                {isSubscribed
+                  ? 'حساب مفعل'
+                  : offlineLocked
+                  ? 'الوضع الأوفلاين المجاني'
+                  : `تجربة مجانية · باقي ${daysLeft} يوم`}
+              </p>
+            </div>
+            {isFirebaseConfigured && (
+              firebaseUser ? (
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                  <span className="text-[11px] text-[#00695C] font-semibold truncate">
+                    Firestore متصل
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void signOutFirebase()}
+                    className="text-[11px] text-slate-500 hover:text-red-700"
+                  >
+                    خروج
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void signInWithGoogle()}
+                  className="w-full py-1.5 px-2.5 text-[11px] font-bold text-[#00695C] bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors"
+                >
+                  ربط Google لمزامنة Firestore
+                </button>
+              )
+            )}
           </div>
         </aside>
 

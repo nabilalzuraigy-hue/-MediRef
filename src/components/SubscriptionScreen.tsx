@@ -19,12 +19,12 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
   onBack,
 }) => {
   const handleSubscribe = () => {
-    TrialService.setSubscribed(true);
+    TrialService.activateSubscription();
     onSubscribed();
   };
 
   const handleOfflineOnly = () => {
-    TrialService.setOfflineLimited(true);
+    TrialService.continueOfflineLimited();
     onContinueOffline();
   };
 

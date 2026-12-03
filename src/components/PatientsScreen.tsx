@@ -111,8 +111,7 @@ export const PatientsScreen: React.FC<PatientsScreenProps> = ({
   const handleSaveVisit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPatient) return;
-    const updated = PatientService.addVisit(selectedPatient.id, {
-      date: new Date().toISOString().split('T')[0],
+    PatientService.addVisit(selectedPatient.id, {
       symptoms,
       bp,
       pulse,
@@ -121,7 +120,7 @@ export const PatientsScreen: React.FC<PatientsScreenProps> = ({
       diagnosis,
       plan,
     });
-    setPatients(updated);
+    setPatients(PatientService.getAll());
     setSymptoms('');
     setBp('');
     setPulse('');
@@ -152,8 +151,8 @@ export const PatientsScreen: React.FC<PatientsScreenProps> = ({
   };
 
   const handleDeletePatient = (id: string) => {
-    const updated = PatientService.deletePatient(id);
-    setPatients(updated);
+    PatientService.deletePatient(id);
+    setPatients(PatientService.getAll());
     setConfirmDeleteId(null);
     if (selectedPatientId === id) {
       setSelectedPatientId(null);

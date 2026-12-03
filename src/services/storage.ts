@@ -1,28 +1,36 @@
 import type {
+  ExamItem,
   GuidelineUpdate,
   LabOverride,
   Patient,
   PatientVisit,
 } from '../types/medical';
 import { ApprovedSources } from './validator';
+import {
+  FirestoreDoctorProfileService,
+  FirestoreWeeklyUpdatesService,
+} from './firestoreSync';
 
 const KEYS = {
-  trialStart: 'mediref_trial_start',
+  registered: 'mediref_registered',
   doctorName: 'mediref_doctor_name',
   doctorPhone: 'mediref_doctor_phone',
-  isSubscribed: 'mediref_is_subscribed',
-  offlineMode: 'mediref_offline_only',
+  trialStart: 'mediref_trial_start',
+  isSubscribed: 'mediref_subscribed',
+  offlineLimited: 'mediref_offline_limited',
   guideSeen: 'mediref_guide_seen',
   patients: 'mediref_patients_v1',
-  updates: 'mediref_guideline_updates',
+  updates: 'mediref_updates_v1',
+  labOverrides: 'mediref_lab_overrides_v1',
   unreadUpdates: 'mediref_unread_updates',
-  labOverrides: 'mediref_lab_overrides',
   lastUpdateCheck: 'mediref_last_update_check',
-};
+} as const;
+
+export const TRIAL_DAYS = 15;
 
 export const TrialService = {
   isRegistered(): boolean {
-    return Boolean(localStorage.getItem(KEYS.doctorPhone));
+    return localStorage.getItem(KEYS.registered) === 'true';
   },
 
   hasSeenGuide(): boolean {
@@ -33,53 +41,6 @@ export const TrialService = {
     localStorage.setItem(KEYS.guideSeen, 'true');
   },
 
-  startTrial(name: string, phone: string): void {
-    if (!localStorage.getItem(KEYS.trialStart)) {
-      localStorage.setItem(KEYS.trialStart, new Date().toISOString());
-    }
-    localStorage.setItem(KEYS.doctorName, name.trim());
-    localStorage.setItem(KEYS.doctorPhone, phone.trim());
-    localStorage.removeItem(KEYS.offlineMode);
-  },
-
-  daysLeft(): number {
-    const s = localStorage.getItem(KEYS.trialStart);
-    if (!s) return 15;
-    const diffDays = Math.floor(
-      (Date.now() - new Date(s).getTime()) / (1000 * 60 * 60 * 24)
-    );
-    const left = 15 - diffDays;
-    return left < 0 ? 0 : left;
-  },
-
-  isSubscribed(): boolean {
-    return localStorage.getItem(KEYS.isSubscribed) === 'true';
-  },
-
-  isTrialActive(): boolean {
-    if (this.isSubscribed()) return true;
-    return this.daysLeft() > 0;
-  },
-
-  isOfflineLimited(): boolean {
-    return localStorage.getItem(KEYS.offlineMode) === 'true';
-  },
-
-  setOfflineLimited(val: boolean): void {
-    if (val) {
-      localStorage.setItem(KEYS.offlineMode, 'true');
-    } else {
-      localStorage.removeItem(KEYS.offlineMode);
-    }
-  },
-
-  setSubscribed(val: boolean): void {
-    localStorage.setItem(KEYS.isSubscribed, val ? 'true' : 'false');
-    if (val) {
-      localStorage.removeItem(KEYS.offlineMode);
-    }
-  },
-
   getDoctorName(): string {
     return localStorage.getItem(KEYS.doctorName) || 'دكتور';
   },
@@ -88,9 +49,52 @@ export const TrialService = {
     return localStorage.getItem(KEYS.doctorPhone) || '';
   },
 
-  logout(): void {
-    localStorage.removeItem(KEYS.doctorName);
-    localStorage.removeItem(KEYS.doctorPhone);
+  startTrial(name: string, phone: string): void {
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    const trialStart = new Date().toISOString();
+    localStorage.setItem(KEYS.registered, 'true');
+    localStorage.setItem(KEYS.doctorName, cleanName);
+    localStorage.setItem(KEYS.doctorPhone, cleanPhone);
+    localStorage.setItem(KEYS.trialStart, trialStart);
+    localStorage.setItem(KEYS.isSubscribed, 'false');
+    localStorage.setItem(KEYS.offlineLimited, 'false');
+    void FirestoreDoctorProfileService.syncDoctorProfile({
+      doctorName: cleanName,
+      phone: cleanPhone,
+      trialStart,
+    }).catch(() => undefined);
+  },
+
+  daysLeft(): number {
+    if (this.isSubscribed()) return 365;
+    const raw = localStorage.getItem(KEYS.trialStart);
+    if (!raw) return 0;
+    const used = Math.floor(
+      (Date.now() - new Date(raw).getTime()) / (1000 * 60 * 60 * 24)
+    );
+    return Math.max(0, TRIAL_DAYS - used);
+  },
+
+  isTrialActive(): boolean {
+    return this.isSubscribed() || this.daysLeft() > 0;
+  },
+
+  isSubscribed(): boolean {
+    return localStorage.getItem(KEYS.isSubscribed) === 'true';
+  },
+
+  isOfflineLimited(): boolean {
+    return localStorage.getItem(KEYS.offlineLimited) === 'true';
+  },
+
+  continueOfflineLimited(): void {
+    localStorage.setItem(KEYS.offlineLimited, 'true');
+  },
+
+  activateSubscription(): void {
+    localStorage.setItem(KEYS.isSubscribed, 'true');
+    localStorage.setItem(KEYS.offlineLimited, 'false');
   },
 };
 
@@ -110,36 +114,35 @@ export const PatientService = {
     localStorage.setItem(KEYS.patients, JSON.stringify(patients));
   },
 
-  addPatient(patient: Omit<Patient, 'id' | 'createdAt' | 'visits'>): Patient {
-    const newPatient: Patient = {
+  addPatient(
+    patient: Omit<Patient, 'id' | 'createdAt' | 'visits'>
+  ): Patient {
+    const all = this.getAll();
+    const created: Patient = {
       ...patient,
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      createdAt: new Date().toISOString(),
+      id: `${Date.now()}`,
+      createdAt: new Date().toISOString().split('T')[0],
       visits: [],
     };
-    const all = this.getAll();
-    all.unshift(newPatient);
+    all.unshift(created);
     this.saveAll(all);
-    return newPatient;
+    return created;
   },
 
-  addVisit(patientId: string, visit: PatientVisit): Patient[] {
+  addVisit(patientId: string, visit: Omit<PatientVisit, 'date'>): void {
     const all = this.getAll();
-    const updated = all.map((p) => {
-      if (p.id !== patientId) return p;
-      return {
-        ...p,
-        visits: [...p.visits, visit],
-      };
+    const target = all.find((p) => p.id === patientId);
+    if (!target) return;
+    target.visits.push({
+      ...visit,
+      date: new Date().toISOString().split('T')[0],
     });
-    this.saveAll(updated);
-    return updated;
+    this.saveAll(all);
   },
 
-  deletePatient(patientId: string): Patient[] {
-    const updated = this.getAll().filter((p) => p.id !== patientId);
-    this.saveAll(updated);
-    return updated;
+  deletePatient(patientId: string): void {
+    const all = this.getAll().filter((p) => p.id !== patientId);
+    this.saveAll(all);
   },
 };
 
@@ -156,7 +159,7 @@ export const GuidelineUpdateService = {
   },
 
   getUnreadCount(): number {
-    return Number(localStorage.getItem(KEYS.unreadUpdates) || '0');
+    return Number(localStorage.getItem(KEYS.unreadUpdates) || '0') || 0;
   },
 
   markAllRead(): void {
@@ -223,12 +226,29 @@ export const GuidelineUpdateService = {
     localStorage.setItem(KEYS.lastUpdateCheck, new Date().toISOString());
   },
 
+  async syncFromFirestore(): Promise<GuidelineUpdate[]> {
+    try {
+      const remote =
+        await FirestoreWeeklyUpdatesService.fetchUpdatesFromFirestore();
+      if (remote.length > 0) {
+        this.saveUpdates(remote);
+      }
+      return this.getSavedUpdates();
+    } catch {
+      return this.getSavedUpdates();
+    }
+  },
+
   async fetchWeeklyUpdates(): Promise<{
     updates: GuidelineUpdate[];
+    syncedCount?: number;
     error?: string;
   }> {
     try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(
+        /\/$/,
+        ''
+      );
       const res = await fetch(`${apiBase}/api/ai/weekly-updates`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -237,7 +257,8 @@ export const GuidelineUpdateService = {
       if (!contentType.includes('application/json')) {
         return {
           updates: [],
-          error: 'خدمة التحديثات تحتاج خادما مفعلا (server.ts) مع مفتاح Gemini API.',
+          error:
+            'خدمة التحديثات تحتاج ربط الخادم (server.ts) مع مفتاح Gemini API.',
         };
       }
       const data = await res.json();
@@ -251,7 +272,12 @@ export const GuidelineUpdateService = {
         : [];
       this.saveUpdates(updates);
       this.markCheckedNow();
-      return { updates };
+      let syncedCount = 0;
+      if (updates.length > 0) {
+        syncedCount =
+          await FirestoreWeeklyUpdatesService.saveUpdatesToFirestore(updates);
+      }
+      return { updates, syncedCount };
     } catch {
       return {
         updates: [],
@@ -261,6 +287,80 @@ export const GuidelineUpdateService = {
   },
 };
 
+export interface ExamAnalysisResponse {
+  criticalFlag: boolean;
+  criticalAlert: string;
+  items: ExamItem[];
+  summaryText: string;
+  thinkingLevelUsed: 'MEDIUM' | 'HIGH';
+  filesCount: number;
+}
+
+async function consumeNdjsonOrJson<T>(
+  res: Response,
+  onStatus?: (msg: string, level: 'MEDIUM' | 'HIGH') => void
+): Promise<{ data?: T; error?: string }> {
+  const contentType = res.headers.get('content-type') || '';
+
+  if (contentType.includes('application/x-ndjson') && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalData: T | undefined;
+    let streamError: string | undefined;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const evt = JSON.parse(trimmed) as {
+            type?: string;
+            level?: 'MEDIUM' | 'HIGH';
+            message?: string;
+            data?: T;
+            error?: string;
+          };
+          if (
+            (evt.type === 'progress' || evt.type === 'escalated') &&
+            evt.message &&
+            onStatus
+          ) {
+            onStatus(evt.message, evt.level || 'MEDIUM');
+          } else if (evt.type === 'result') {
+            finalData = evt.data;
+          } else if (evt.type === 'error') {
+            streamError = evt.error || 'تعذر إتمام التحليل';
+          }
+        } catch {
+          // ignore malformed line fragment
+        }
+      }
+    }
+
+    if (streamError) return { error: streamError };
+    if (finalData) return { data: finalData };
+    return { error: 'لم يصل رد مكتمل من خدمة الذكاء.' };
+  }
+
+  if (!contentType.includes('application/json')) {
+    return {
+      error: 'خدمة الذكاء الطبي تحتاج ربط الخادم (server.ts) مع مفتاح Gemini API.',
+    };
+  }
+
+  const json = await res.json();
+  if (!res.ok) {
+    return { error: json.error || `خطأ: ${res.status}` };
+  }
+  return { data: json as T };
+}
+
 export const MedicalAIService = {
   async analyzeCase(params: {
     age: string;
@@ -268,25 +368,41 @@ export const MedicalAIService = {
     symptoms: string;
     labs: string;
     bp: string;
-  }): Promise<{ text?: string; error?: string }> {
+    onStatus?: (msg: string, level: 'MEDIUM' | 'HIGH') => void;
+  }): Promise<{
+    text?: string;
+    criticalFlag?: boolean;
+    criticalAlert?: string;
+    thinkingLevelUsed?: 'MEDIUM' | 'HIGH';
+    error?: string;
+  }> {
     try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(
+        /\/$/,
+        ''
+      );
       const res = await fetch(`${apiBase}/api/ai/analyze-case`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify({
+          age: params.age,
+          sex: params.sex,
+          symptoms: params.symptoms,
+          labs: params.labs,
+          bp: params.bp,
+        }),
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        return {
-          error: 'خدمة الذكاء الطبي تحتاج ربط الخادم (server.ts) مع مفتاح Gemini API.',
-        };
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        return { error: data.error || `خطأ: ${res.status}` };
-      }
-      return { text: data.text || 'لا يوجد رد - راجع الطبيب' };
+      const parsed = await consumeNdjsonOrJson<{
+        text: string;
+        criticalFlag?: boolean;
+        criticalAlert?: string;
+        thinkingLevelUsed?: 'MEDIUM' | 'HIGH';
+      }>(res, params.onStatus);
+      if (parsed.error) return { error: parsed.error };
+      return parsed.data || { text: 'لا يوجد رد - راجع الطبيب' };
     } catch {
       return {
         error: 'تعذر الاتصال بالخادم - هذه الميزة تحتاج إنترنت - راجع الطبيب',
@@ -294,29 +410,32 @@ export const MedicalAIService = {
     }
   },
 
-  async analyzeMedicalImage(params: {
-    imageBase64: string;
-    mimeType: string;
+  async analyzeMedicalExamBatch(params: {
+    images: Array<{ imageBase64: string; mimeType: string }>;
     imageType: string;
-  }): Promise<{ text?: string; error?: string }> {
+    onStatus?: (msg: string, level: 'MEDIUM' | 'HIGH') => void;
+  }): Promise<{ data?: ExamAnalysisResponse; error?: string }> {
     try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(
+        /\/$/,
+        ''
+      );
       const res = await fetch(`${apiBase}/api/ai/analyze-image`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/x-ndjson, application/json',
+        },
+        body: JSON.stringify({
+          images: params.images,
+          imageType: params.imageType,
+        }),
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        return {
-          error: 'خدمة قراءة الصور تحتاج ربط الخادم (server.ts) مع مفتاح Gemini API.',
-        };
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        return { error: data.error || `خطأ: ${res.status}` };
-      }
-      return { text: data.text || 'لا يوجد رد' };
+
+      return await consumeNdjsonOrJson<ExamAnalysisResponse>(
+        res,
+        params.onStatus
+      );
     } catch {
       return {
         error: 'تعذر الاتصال بالخادم - هذه الميزة تحتاج إنترنت',
