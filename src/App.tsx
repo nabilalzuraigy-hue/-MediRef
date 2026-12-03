@@ -6,12 +6,14 @@ import {
   FileScan,
   FlaskConical,
   Home,
+  LogOut,
   Menu,
   Newspaper,
   Pill,
   Users,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SplashScreen } from './components/SplashScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { ContentGuideScreen } from './components/ContentGuideScreen';
@@ -25,8 +27,7 @@ import { PatientsScreen } from './components/PatientsScreen';
 import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, isFirebaseConfigured, signInWithGoogle, signOutFirebase } from './firebase';
+import { auth, signOutFirebase } from './firebase';
 import { GuidelineUpdateService, TrialService } from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';
 
@@ -48,16 +49,12 @@ const NAV_ITEMS: {
 
 export function App() {
   const [showSplash, setShowSplash] = useState(true);
-  const [registered, setRegistered] = useState<boolean>(() =>
-    TrialService.isRegistered()
+  const [authChecked, setAuthChecked] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(
+    () => auth?.currentUser ?? null
   );
   const [showGuide, setShowGuide] = useState<boolean>(false);
-  const [showSubscription, setShowSubscription] = useState<boolean>(
-    () =>
-      TrialService.isRegistered() &&
-      !TrialService.isTrialActive() &&
-      !TrialService.isOfflineLimited()
-  );
+  const [showSubscription, setShowSubscription] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -78,30 +75,8 @@ export function App() {
   const [latestUpdates, setLatestUpdates] = useState<GuidelineUpdate[]>(() =>
     GuidelineUpdateService.getSavedUpdates().slice(0, 2)
   );
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(
-    () => auth?.currentUser ?? null
-  );
-
-  useEffect(() => {
-    const timer = setTimeout(() => setShowSplash(false), 1100);
-    return () => clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    if (!auth) return;
-    const unsub = onAuthStateChanged(auth, (user) => {
-      setFirebaseUser(user);
-      if (user) {
-        void GuidelineUpdateService.syncFromFirestore().then(() => {
-          syncUpdatesState();
-        });
-      }
-    });
-    return () => unsub();
-  }, []);
 
   const syncAccountState = () => {
-    setRegistered(TrialService.isRegistered());
     setDoctorName(TrialService.getDoctorName());
     setDaysLeft(TrialService.daysLeft());
     setIsSubscribed(TrialService.isSubscribed());
@@ -114,17 +89,50 @@ export function App() {
   };
 
   useEffect(() => {
+    const timer = setTimeout(() => setShowSplash(false), 1100);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!auth) {
+      setAuthChecked(true);
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthChecked(true);
+      if (user) {
+        TrialService.ensureTrialStarted(
+          user.displayName || 'دكتور',
+          user.email || ''
+        );
+        syncAccountState();
+        if (!TrialService.hasSeenGuide()) {
+          setShowGuide(true);
+        }
+        setShowSubscription(
+          !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
+        );
+        void GuidelineUpdateService.syncFromFirestore().then(() => {
+          syncUpdatesState();
+        });
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
     if (
-      registered &&
+      firebaseUser &&
       !offlineLimited &&
       TrialService.isTrialActive() &&
       GuidelineUpdateService.shouldAutoCheck()
     ) {
-      GuidelineUpdateService.fetchWeeklyUpdates().then(() => {
+      void GuidelineUpdateService.fetchWeeklyUpdates().then(() => {
         syncUpdatesState();
       });
     }
-  }, [registered, offlineLimited]);
+  }, [firebaseUser, offlineLimited]);
 
   const handleTabChange = (tab: ActiveTab) => {
     setActiveTab(tab);
@@ -135,11 +143,11 @@ export function App() {
     }
   };
 
-  if (showSplash) {
+  if (showSplash || !authChecked) {
     return <SplashScreen />;
   }
 
-  if (!registered) {
+  if (!firebaseUser) {
     return (
       <AuthScreen
         onSuccess={() => {
@@ -259,8 +267,15 @@ export function App() {
 
           <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-2">
             <div>
-              <p className="font-bold text-slate-900 truncate">أهلا بك {doctorName}</p>
-              <p className="font-mono tabular-nums text-slate-500">
+              <p className="font-bold text-slate-900 truncate">
+                أهلا بك {firebaseUser.displayName || doctorName}
+              </p>
+              {firebaseUser.email && (
+                <p className="text-[11px] text-slate-500 truncate" dir="ltr">
+                  {firebaseUser.email}
+                </p>
+              )}
+              <p className="font-mono tabular-nums text-slate-500 mt-0.5">
                 {isSubscribed
                   ? 'حساب مفعل'
                   : offlineLocked
@@ -268,30 +283,19 @@ export function App() {
                   : `تجربة مجانية · باقي ${daysLeft} يوم`}
               </p>
             </div>
-            {isFirebaseConfigured && (
-              firebaseUser ? (
-                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                  <span className="text-[11px] text-[#00695C] font-semibold truncate">
-                    Firestore متصل
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void signOutFirebase()}
-                    className="text-[11px] text-slate-500 hover:text-red-700"
-                  >
-                    خروج
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void signInWithGoogle()}
-                  className="w-full py-1.5 px-2.5 text-[11px] font-bold text-[#00695C] bg-teal-50 border border-teal-200 rounded-lg hover:bg-teal-100 transition-colors"
-                >
-                  ربط Google لمزامنة Firestore
-                </button>
-              )
-            )}
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+              <span className="text-[11px] text-[#00695C] font-semibold">
+                Firebase متصل ✓
+              </span>
+              <button
+                type="button"
+                onClick={() => void signOutFirebase()}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-red-700"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>خروج</span>
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -356,15 +360,30 @@ export function App() {
                   <span>دليل المحتوى</span>
                 </button>
               </nav>
-              <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-1">
-                <p className="font-bold text-slate-900 truncate">أهلا بك {doctorName}</p>
-                <p className="font-mono tabular-nums text-slate-500">
-                  {isSubscribed
-                    ? 'حساب مفعل'
-                    : offlineLocked
-                    ? 'الوضع الأوفلاين المجاني'
-                    : `تجربة مجانية · باقي ${daysLeft} يوم`}
+              <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-2">
+                <p className="font-bold text-slate-900 truncate">
+                  أهلا بك {firebaseUser.displayName || doctorName}
                 </p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono tabular-nums text-slate-500">
+                    {isSubscribed
+                      ? 'حساب مفعل'
+                      : offlineLocked
+                      ? 'الوضع الأوفلاين المجاني'
+                      : `تجربة مجانية · باقي ${daysLeft} يوم`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      void signOutFirebase();
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-red-700"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>خروج</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -84,6 +85,7 @@ export const isFirebaseConfigured = Boolean(
 let app: FirebaseApp | null = null;
 let db: Firestore | null = null;
 let auth: Auth | null = null;
+let ai: AI | null = null;
 
 if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
@@ -93,9 +95,10 @@ if (isFirebaseConfigured) {
     firestoreDatabaseId || undefined
   );
   auth = getAuth(app);
+  ai = getAI(app, { backend: new GoogleAIBackend() });
 }
 
-export { app, db, auth };
+export { app, db, auth, ai };
 
 export function handleFirestoreError(
   error: unknown,
@@ -134,12 +137,11 @@ export async function testConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     const msg = error instanceof Error ? error.message : '';
-    if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
-      // Server responded (rules active, user just not signed in yet)
+    if (
+      msg.includes('Missing or insufficient permissions') ||
+      msg.includes('permission-denied')
+    ) {
       return true;
-    }
-    if (msg.includes('the client is offline')) {
-      console.warn('Firestore is currently offline; local device storage remains active.');
     }
     return false;
   }
@@ -147,21 +149,23 @@ export async function testConnection(): Promise<boolean> {
 
 export async function signInWithGoogle(): Promise<{
   uid?: string;
+  displayName?: string | null;
   email?: string | null;
   error?: string;
 }> {
   if (!auth) {
     return {
-      error:
-        'إعدادات Firebase Web (VITE_FIREBASE_*) غير مضافة بعد في متغيرات البناء.',
+      error: 'إعدادات Firebase Auth غير مهيأة.',
     };
   }
   try {
     const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
     const result = await signInWithPopup(auth, provider);
     await testConnection();
     return {
       uid: result.user.uid,
+      displayName: result.user.displayName,
       email: result.user.email,
     };
   } catch (err: unknown) {
@@ -174,8 +178,4 @@ export async function signInWithGoogle(): Promise<{
 export async function signOutFirebase(): Promise<void> {
   if (!auth) return;
   await signOut(auth);
-}
-
-if (isFirebaseConfigured) {
-  void testConnection();
 }

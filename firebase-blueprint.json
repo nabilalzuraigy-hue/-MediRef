@@ -1,43 +1,5 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Doctor profile and trial/subscription metadata (strictly PII-isolated per owner).",
-      "type": "object",
-      "properties": {
-        "uid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Auth UID of the doctor."
-        },
-        "doctorName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 120,
-          "description": "Display name of the doctor."
-        },
-        "phone": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 32,
-          "description": "Doctor phone number."
-        },
-        "trialStart": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 40,
-          "description": "ISO timestamp when trial began."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of last update."
-        }
-      },
-      "required": ["uid", "doctorName", "phone", "trialStart", "updatedAt"]
-    },
     "MedicalExam": {
       "title": "MedicalExam",
       "description": "De-identified medical exam text result (up to 5 compressed images or 5 PDF pages per patient per day stored locally on device, text saved in Firestore).",
@@ -213,10 +175,6 @@
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private doctor registration profile isolated per owner UID."
-    },
     "/exams/{examId}": {
       "schema": { "$ref": "#/entities/MedicalExam" },
       "description": "De-identified lab and imaging analysis results saved per doctor and anonymized patientRef/day."

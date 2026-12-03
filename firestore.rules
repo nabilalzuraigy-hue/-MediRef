@@ -26,34 +26,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
     function isApprovedSource(source) {
       return source is string
         && source.size() >= 2
         && source.size() <= 120
         && source.upper().matches('.*(AHA|ACC|ADA|KDIGO|MAYO|CLEVELAND|WHO|GINA|GOLD|ACR|FDA|EMA|ESC).*');
-    }
-
-    function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'doctorName', 'phone', 'trialStart', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'doctorName', 'phone', 'trialStart', 'updatedAt'])
-        && data.uid is string
-        && data.uid == request.auth.uid
-        && data.uid == userId
-        && data.uid.size() <= 128
-        && data.doctorName is string
-        && data.doctorName.size() >= 1
-        && data.doctorName.size() <= 120
-        && data.phone is string
-        && data.phone.size() >= 1
-        && data.phone.size() <= 32
-        && data.trialStart is string
-        && data.trialStart.size() >= 10
-        && data.trialStart.size() <= 40
-        && data.updatedAt is timestamp;
     }
 
     function isValidExam(data) {
@@ -135,28 +112,9 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
-    // Connection check endpoint (no PII)
+    // Connection check endpoint (read-only, no PII)
     match /test/connection {
       allow get: if isSignedIn();
-    }
-
-    // Doctor PII-isolated profile
-    match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow create: if isVerifiedUser()
-        && isOwner(userId)
-        && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
-        && isOwner(userId)
-        && isValidId(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().trialStart == existing().trialStart
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['doctorName', 'phone', 'updatedAt']);
-      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
     }
 
     // Feature 1: Exams collection (de-identified texts only; images stay in device storage)

@@ -135,9 +135,7 @@ export const FirestoreExamService = {
       return {
         savedRecord: localRecord,
         syncedToFirestore: false,
-        syncNote: isFirebaseConfigured
-          ? 'تم الحفظ في الجهاز. سجّل الدخول بحساب Google لمزامنة النص في Firestore (exams).'
-          : 'تم الحفظ محلياً في الجهاز. أضف إعدادات مشروع Firebase للمزامنة مع مجموعة exams في Firestore.',
+        syncNote: 'يرجى تسجيل الدخول بحساب Google لحفظ النتيجة النصية في Firestore (exams).',
       };
     }
 
@@ -309,33 +307,6 @@ export const FirestoreWeeklyUpdatesService = {
       return list;
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, path);
-    }
-  },
-};
-
-export const FirestoreDoctorProfileService = {
-  async syncDoctorProfile(params: {
-    doctorName: string;
-    phone: string;
-    trialStart: string;
-  }): Promise<void> {
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) return;
-    const uid = sanitizeId(auth.currentUser.uid);
-    const docPath = `users/${uid}`;
-    try {
-      const ref = doc(db, 'users', uid);
-      const snap = await getDoc(ref);
-      await setDoc(ref, {
-        uid: auth.currentUser.uid,
-        doctorName: clampString(params.doctorName, 120) || 'طبيب',
-        phone: clampString(params.phone, 32) || '000',
-        trialStart: snap.exists()
-          ? String(snap.data().trialStart || params.trialStart)
-          : clampString(params.trialStart, 40),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, docPath);
     }
   },
 };

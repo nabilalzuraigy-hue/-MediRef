@@ -6,15 +6,13 @@ import type {
   PatientVisit,
 } from '../types/medical';
 import { ApprovedSources } from './validator';
-import {
-  FirestoreDoctorProfileService,
-  FirestoreWeeklyUpdatesService,
-} from './firestoreSync';
+import { FirestoreWeeklyUpdatesService } from './firestoreSync';
+import { FirebaseAIService } from './firebaseAI';
 
 const KEYS = {
   registered: 'mediref_registered',
   doctorName: 'mediref_doctor_name',
-  doctorPhone: 'mediref_doctor_phone',
+  doctorEmail: 'mediref_doctor_email',
   trialStart: 'mediref_trial_start',
   isSubscribed: 'mediref_subscribed',
   offlineLimited: 'mediref_offline_limited',
@@ -45,31 +43,29 @@ export const TrialService = {
     return localStorage.getItem(KEYS.doctorName) || 'دكتور';
   },
 
-  getDoctorPhone(): string {
-    return localStorage.getItem(KEYS.doctorPhone) || '';
+  getDoctorEmail(): string {
+    return localStorage.getItem(KEYS.doctorEmail) || '';
   },
 
-  startTrial(name: string, phone: string): void {
-    const cleanName = name.trim();
-    const cleanPhone = phone.trim();
-    const trialStart = new Date().toISOString();
+  ensureTrialStarted(name: string, email: string): void {
+    const cleanName = name.trim() || 'دكتور';
+    const cleanEmail = email.trim();
     localStorage.setItem(KEYS.registered, 'true');
     localStorage.setItem(KEYS.doctorName, cleanName);
-    localStorage.setItem(KEYS.doctorPhone, cleanPhone);
-    localStorage.setItem(KEYS.trialStart, trialStart);
-    localStorage.setItem(KEYS.isSubscribed, 'false');
-    localStorage.setItem(KEYS.offlineLimited, 'false');
-    void FirestoreDoctorProfileService.syncDoctorProfile({
-      doctorName: cleanName,
-      phone: cleanPhone,
-      trialStart,
-    }).catch(() => undefined);
+    if (cleanEmail) {
+      localStorage.setItem(KEYS.doctorEmail, cleanEmail);
+    }
+    if (!localStorage.getItem(KEYS.trialStart)) {
+      localStorage.setItem(KEYS.trialStart, new Date().toISOString());
+      localStorage.setItem(KEYS.isSubscribed, 'false');
+      localStorage.setItem(KEYS.offlineLimited, 'false');
+    }
   },
 
   daysLeft(): number {
     if (this.isSubscribed()) return 365;
     const raw = localStorage.getItem(KEYS.trialStart);
-    if (!raw) return 0;
+    if (!raw) return TRIAL_DAYS;
     const used = Math.floor(
       (Date.now() - new Date(raw).getTime()) / (1000 * 60 * 60 * 24)
     );
@@ -244,46 +240,19 @@ export const GuidelineUpdateService = {
     syncedCount?: number;
     error?: string;
   }> {
-    try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(
-        /\/$/,
-        ''
-      );
-      const res = await fetch(`${apiBase}/api/ai/weekly-updates`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        return {
-          updates: [],
-          error:
-            'خدمة التحديثات تحتاج ربط الخادم (server.ts) مع مفتاح Gemini API.',
-        };
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        return { updates: [], error: data.error || 'تعذر جلب التحديثات' };
-      }
-      const updates: GuidelineUpdate[] = Array.isArray(data.updates)
-        ? data.updates.filter((u: GuidelineUpdate) =>
-            ApprovedSources.isApproved(u.source)
-          )
-        : [];
-      this.saveUpdates(updates);
-      this.markCheckedNow();
-      let syncedCount = 0;
-      if (updates.length > 0) {
-        syncedCount =
-          await FirestoreWeeklyUpdatesService.saveUpdatesToFirestore(updates);
-      }
-      return { updates, syncedCount };
-    } catch {
-      return {
-        updates: [],
-        error: 'تعذر الاتصال بالخادم - هذه الميزة تحتاج إنترنت',
-      };
+    const res = await FirebaseAIService.fetchWeeklyUpdates();
+    if (res.error) {
+      return { updates: [], error: res.error };
     }
+    const updates = res.updates;
+    this.saveUpdates(updates);
+    this.markCheckedNow();
+    let syncedCount = 0;
+    if (updates.length > 0) {
+      syncedCount =
+        await FirestoreWeeklyUpdatesService.saveUpdatesToFirestore(updates);
+    }
+    return { updates, syncedCount };
   },
 };
 
@@ -296,150 +265,7 @@ export interface ExamAnalysisResponse {
   filesCount: number;
 }
 
-async function consumeNdjsonOrJson<T>(
-  res: Response,
-  onStatus?: (msg: string, level: 'MEDIUM' | 'HIGH') => void
-): Promise<{ data?: T; error?: string }> {
-  const contentType = res.headers.get('content-type') || '';
-
-  if (contentType.includes('application/x-ndjson') && res.body) {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let finalData: T | undefined;
-    let streamError: string | undefined;
-
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const evt = JSON.parse(trimmed) as {
-            type?: string;
-            level?: 'MEDIUM' | 'HIGH';
-            message?: string;
-            data?: T;
-            error?: string;
-          };
-          if (
-            (evt.type === 'progress' || evt.type === 'escalated') &&
-            evt.message &&
-            onStatus
-          ) {
-            onStatus(evt.message, evt.level || 'MEDIUM');
-          } else if (evt.type === 'result') {
-            finalData = evt.data;
-          } else if (evt.type === 'error') {
-            streamError = evt.error || 'تعذر إتمام التحليل';
-          }
-        } catch {
-          // ignore malformed line fragment
-        }
-      }
-    }
-
-    if (streamError) return { error: streamError };
-    if (finalData) return { data: finalData };
-    return { error: 'لم يصل رد مكتمل من خدمة الذكاء.' };
-  }
-
-  if (!contentType.includes('application/json')) {
-    return {
-      error: 'خدمة الذكاء الطبي تحتاج ربط الخادم (server.ts) مع مفتاح Gemini API.',
-    };
-  }
-
-  const json = await res.json();
-  if (!res.ok) {
-    return { error: json.error || `خطأ: ${res.status}` };
-  }
-  return { data: json as T };
-}
-
 export const MedicalAIService = {
-  async analyzeCase(params: {
-    age: string;
-    sex: string;
-    symptoms: string;
-    labs: string;
-    bp: string;
-    onStatus?: (msg: string, level: 'MEDIUM' | 'HIGH') => void;
-  }): Promise<{
-    text?: string;
-    criticalFlag?: boolean;
-    criticalAlert?: string;
-    thinkingLevelUsed?: 'MEDIUM' | 'HIGH';
-    error?: string;
-  }> {
-    try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(
-        /\/$/,
-        ''
-      );
-      const res = await fetch(`${apiBase}/api/ai/analyze-case`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/x-ndjson, application/json',
-        },
-        body: JSON.stringify({
-          age: params.age,
-          sex: params.sex,
-          symptoms: params.symptoms,
-          labs: params.labs,
-          bp: params.bp,
-        }),
-      });
-      const parsed = await consumeNdjsonOrJson<{
-        text: string;
-        criticalFlag?: boolean;
-        criticalAlert?: string;
-        thinkingLevelUsed?: 'MEDIUM' | 'HIGH';
-      }>(res, params.onStatus);
-      if (parsed.error) return { error: parsed.error };
-      return parsed.data || { text: 'لا يوجد رد - راجع الطبيب' };
-    } catch {
-      return {
-        error: 'تعذر الاتصال بالخادم - هذه الميزة تحتاج إنترنت - راجع الطبيب',
-      };
-    }
-  },
-
-  async analyzeMedicalExamBatch(params: {
-    images: Array<{ imageBase64: string; mimeType: string }>;
-    imageType: string;
-    onStatus?: (msg: string, level: 'MEDIUM' | 'HIGH') => void;
-  }): Promise<{ data?: ExamAnalysisResponse; error?: string }> {
-    try {
-      const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(
-        /\/$/,
-        ''
-      );
-      const res = await fetch(`${apiBase}/api/ai/analyze-image`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/x-ndjson, application/json',
-        },
-        body: JSON.stringify({
-          images: params.images,
-          imageType: params.imageType,
-        }),
-      });
-
-      return await consumeNdjsonOrJson<ExamAnalysisResponse>(
-        res,
-        params.onStatus
-      );
-    } catch {
-      return {
-        error: 'تعذر الاتصال بالخادم - هذه الميزة تحتاج إنترنت',
-      };
-    }
-  },
+  analyzeCase: FirebaseAIService.analyzeCase,
+  analyzeMedicalExamBatch: FirebaseAIService.analyzeMedicalExamBatch,
 };
