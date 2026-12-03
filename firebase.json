@@ -1,6 +1,5 @@
 {
   "hosting": {
-    "site": "mediref-ar",
     "public": "dist",
     "ignore": [
       "firebase.json",

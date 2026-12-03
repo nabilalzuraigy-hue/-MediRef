@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - master
 
 jobs:
   build_and_preview:
@@ -17,10 +18,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies and build
-        run: npm ci && npm run build
+        run: npm install && npm run build
         env:
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
 
@@ -29,3 +29,4 @@ jobs:
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
           firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          projectId: ${{ fromJSON(secrets.FIREBASE_SERVICE_ACCOUNT).project_id }}
