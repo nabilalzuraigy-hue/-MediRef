@@ -3,6 +3,7 @@ build/
 dist/
 coverage/
 .firebase/
+public/assets/aistudio/
 .DS_Store
 *.log
 *.local

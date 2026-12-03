@@ -101,9 +101,32 @@ const ALLOWED_IMAGE_MIMES = new Set([
   'image/gif',
 ]);
 
+const ALLOWED_CORS_ORIGINS = new Set(
+  [
+    'https://mediref-ar.web.app',
+    'https://mediref-ar.firebaseapp.com',
+    process.env.ALLOWED_ORIGIN?.trim(),
+  ].filter((origin): origin is string => Boolean(origin))
+);
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
+
+  app.use('/api', (req: Request, res: Response, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_CORS_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   app.post('/api/ai/analyze-case', async (req: Request, res: Response) => {
     const ai = getGenAIClient();
