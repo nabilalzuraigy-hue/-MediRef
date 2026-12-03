@@ -12,6 +12,7 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
+import defaultFirebaseConfig from '../firebase-applet-config.json';
 
 export enum OperationType {
   CREATE = 'create',
@@ -40,12 +41,36 @@ export interface FirestoreErrorInfo {
 }
 
 const firebaseConfig = {
-  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || '').trim(),
-  authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
-  projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim(),
-  storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
-  messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-  appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim(),
+  apiKey: (
+    import.meta.env.VITE_FIREBASE_API_KEY ||
+    defaultFirebaseConfig.apiKey ||
+    ''
+  ).trim(),
+  authDomain: (
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    defaultFirebaseConfig.authDomain ||
+    ''
+  ).trim(),
+  projectId: (
+    import.meta.env.VITE_FIREBASE_PROJECT_ID ||
+    defaultFirebaseConfig.projectId ||
+    ''
+  ).trim(),
+  storageBucket: (
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    defaultFirebaseConfig.storageBucket ||
+    ''
+  ).trim(),
+  messagingSenderId: (
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID ||
+    defaultFirebaseConfig.messagingSenderId ||
+    ''
+  ).trim(),
+  appId: (
+    import.meta.env.VITE_FIREBASE_APP_ID ||
+    defaultFirebaseConfig.appId ||
+    ''
+  ).trim(),
 };
 
 const firestoreDatabaseId = (
