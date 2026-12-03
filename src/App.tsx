@@ -13,7 +13,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import { SplashScreen } from './components/SplashScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { ContentGuideScreen } from './components/ContentGuideScreen';
@@ -28,7 +27,6 @@ import { PatientsScreen } from './components/PatientsScreen';
 import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
-import { auth, signOutFirebase } from './firebase';
 import { FirestoreUserService } from './services/firestoreSync';
 import { GuidelineUpdateService, TrialService } from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';
@@ -51,9 +49,11 @@ const NAV_ITEMS: {
 
 export function App() {
   const [showSplash, setShowSplash] = useState(true);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(
-    () => auth?.currentUser ?? null
+  const [isRegistered, setIsRegistered] = useState<boolean>(() =>
+    TrialService.isRegistered()
+  );
+  const [doctorUid, setDoctorUid] = useState<string>(() =>
+    TrialService.getDoctorUid()
   );
   const [showGuide, setShowGuide] = useState<boolean>(false);
   const [showSubscription, setShowSubscription] = useState<boolean>(false);
@@ -106,6 +106,7 @@ export function App() {
   };
 
   const syncAccountState = () => {
+    setDoctorUid(TrialService.getDoctorUid());
     setDoctorName(TrialService.getDoctorName());
     setDoctorPhone(TrialService.getDoctorPhone());
     setDaysLeft(TrialService.daysLeft());
@@ -125,77 +126,65 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!auth) {
-      setAuthChecked(true);
+    if (!isRegistered) {
+      setShowDeveloperPanel(false);
       return;
     }
-    let unsubUserDoc: (() => void) | null = null;
 
-    const unsubAuth = onAuthStateChanged(auth, (user) => {
-      if (unsubUserDoc) {
-        unsubUserDoc();
-        unsubUserDoc = null;
-      }
-      setFirebaseUser(user);
-      setAuthChecked(true);
-      if (user) {
-        TrialService.ensureTrialStarted(
-          user.displayName || 'دكتور',
-          user.email || ''
-        );
+    const uid = TrialService.getDoctorUid();
+    const currentName = TrialService.getDoctorName();
+    const currentPhone = TrialService.getDoctorPhone();
+
+    syncAccountState();
+    if (!TrialService.hasSeenGuide()) {
+      setShowGuide(true);
+    }
+    setShowSubscription(
+      !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
+    );
+
+    void FirestoreUserService.ensureUserProfile(
+      uid,
+      currentName,
+      currentPhone
+    ).then((record) => {
+      if (record) {
+        TrialService.syncFromFirestoreUser(record);
         syncAccountState();
-        if (!TrialService.hasSeenGuide()) {
-          setShowGuide(true);
-        }
         setShowSubscription(
           !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
         );
-
-        void FirestoreUserService.ensureUserProfile(user).then((record) => {
-          if (record) {
-            TrialService.syncFromFirestoreUser(record);
-            syncAccountState();
-            setShowSubscription(
-              !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
-            );
-          }
-        });
-
-        unsubUserDoc = FirestoreUserService.subscribeUserProfile(
-          user.uid,
-          (record) => {
-            TrialService.syncFromFirestoreUser(record);
-            syncAccountState();
-            if (TrialService.isSubscribed()) {
-              setShowSubscription(false);
-            } else if (
-              !TrialService.isTrialActive() &&
-              !TrialService.isOfflineLimited()
-            ) {
-              setShowSubscription(true);
-            }
-          }
-        );
-
-        void GuidelineUpdateService.syncFromFirestore().then(() => {
-          syncUpdatesState();
-        });
-      } else {
-        setShowDeveloperPanel(false);
       }
     });
 
-    return () => {
-      unsubAuth();
-      if (unsubUserDoc) {
-        unsubUserDoc();
+    const unsubUserDoc = FirestoreUserService.subscribeUserProfile(
+      uid,
+      (record) => {
+        TrialService.syncFromFirestoreUser(record);
+        syncAccountState();
+        if (TrialService.isSubscribed()) {
+          setShowSubscription(false);
+        } else if (
+          !TrialService.isTrialActive() &&
+          !TrialService.isOfflineLimited()
+        ) {
+          setShowSubscription(true);
+        }
       }
+    );
+
+    void GuidelineUpdateService.syncFromFirestore().then(() => {
+      syncUpdatesState();
+    });
+
+    return () => {
+      unsubUserDoc();
     };
-  }, []);
+  }, [isRegistered]);
 
   useEffect(() => {
     if (
-      firebaseUser &&
+      isRegistered &&
       !offlineLimited &&
       TrialService.isTrialActive() &&
       GuidelineUpdateService.shouldAutoCheck()
@@ -204,7 +193,15 @@ export function App() {
         syncUpdatesState();
       });
     }
-  }, [firebaseUser, offlineLimited]);
+  }, [isRegistered, offlineLimited]);
+
+  const handleSignOut = () => {
+    TrialService.signOutLocal();
+    setMobileMenuOpen(false);
+    setShowDeveloperPanel(false);
+    setShowSubscription(false);
+    setIsRegistered(false);
+  };
 
   const handleTabChange = (tab: ActiveTab) => {
     setActiveTab(tab);
@@ -215,14 +212,15 @@ export function App() {
     }
   };
 
-  if (showSplash || !authChecked) {
+  if (showSplash) {
     return <SplashScreen />;
   }
 
-  if (!firebaseUser) {
+  if (!isRegistered) {
     return (
       <AuthScreen
         onSuccess={() => {
+          setIsRegistered(true);
           syncAccountState();
           setShowSubscription(false);
           if (!TrialService.hasSeenGuide()) {
@@ -256,7 +254,8 @@ export function App() {
     return (
       <>
         <SubscriptionScreen
-          firebaseUser={firebaseUser}
+          doctorUid={doctorUid}
+          doctorName={doctorName}
           trialExpired={!TrialService.isTrialActive()}
           isSubscribed={isSubscribed}
           paymentRequested={paymentRequested}
@@ -360,11 +359,11 @@ export function App() {
           <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-2">
             <div>
               <p className="font-bold text-slate-900 truncate">
-                أهلا بك {firebaseUser.displayName || doctorName}
+                أهلا بك {doctorName}
               </p>
-              {firebaseUser.email && (
-                <p className="text-[11px] text-slate-500 truncate" dir="ltr">
-                  {firebaseUser.email}
+              {doctorPhone && (
+                <p className="text-[11px] text-slate-500 font-mono truncate" dir="ltr">
+                  {doctorPhone}
                 </p>
               )}
               <p className="font-mono tabular-nums text-slate-500 mt-0.5">
@@ -388,11 +387,11 @@ export function App() {
             </div>
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
               <span className="text-[11px] text-[#00695C] font-semibold">
-                Firebase متصل ✓
+                Firestore متصل ✓
               </span>
               <button
                 type="button"
-                onClick={() => void signOutFirebase()}
+                onClick={handleSignOut}
                 className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-red-700"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -467,7 +466,7 @@ export function App() {
               </nav>
               <div className="p-4 border-t border-slate-100 text-xs text-slate-600 space-y-2">
                 <p className="font-bold text-slate-900 truncate">
-                  أهلا بك {firebaseUser.displayName || doctorName}
+                  أهلا بك {doctorName}
                 </p>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono tabular-nums text-slate-500">
@@ -479,10 +478,7 @@ export function App() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      void signOutFirebase();
-                    }}
+                    onClick={handleSignOut}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-red-700"
                   >
                     <LogOut className="w-3.5 h-3.5" />

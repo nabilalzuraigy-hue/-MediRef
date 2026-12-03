@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Camera,
   CheckCircle2,
-  Cloud,
   Eraser,
   EyeOff,
   FileScan,
@@ -17,7 +16,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { IMAGE_TYPES } from '../data/labLibrary';
-import { MedicalAIService, PatientService } from '../services/storage';
+import { MedicalAIService, PatientService, TrialService } from '../services/storage';
 import {
   applyRedactionsToPage,
   LocalMediaService,
@@ -32,7 +31,6 @@ import {
   FirestoreExamService,
   getTodayIsoDate,
 } from '../services/firestoreSync';
-import { auth, isFirebaseConfigured, signInWithGoogle } from '../firebase';
 import type { MedicalExamRecord, StoredLocalMedia } from '../types/medical';
 
 interface ImageUploadScreenProps {
@@ -75,7 +73,7 @@ export const ImageUploadScreen: React.FC<ImageUploadScreenProps> = ({
   const remainingSlots = Math.max(0, MAX_EXAM_FILES_PER_DAY - usedToday - pages.length);
 
   useEffect(() => {
-    void FirestoreExamService.fetchExamsFromFirestore()
+    void FirestoreExamService.fetchExamsFromFirestore(TrialService.getDoctorUid())
       .then((list) => setSavedExams(list))
       .catch(() => undefined);
   }, []);
@@ -259,6 +257,7 @@ export const ImageUploadScreen: React.FC<ImageUploadScreenProps> = ({
 
       const selectedPatient = patients.find((p) => p.id === selectedPatientId);
       const saveResult = await FirestoreExamService.saveExamResult({
+        doctorUid: TrialService.getDoctorUid(),
         patientRef,
         patientLabel: selectedPatient ? selectedPatient.name : 'مريض عام',
         examDate: today,
@@ -287,17 +286,6 @@ export const ImageUploadScreen: React.FC<ImageUploadScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleGoogleSyncSignIn = async () => {
-    const res = await signInWithGoogle();
-    if (res.error) {
-      setError(res.error);
-      return;
-    }
-    setSyncNotice('✅ تم ربط حساب Google للمزامنة التلقائية مع Firestore.');
-    const list = await FirestoreExamService.fetchExamsFromFirestore();
-    setSavedExams(list);
   };
 
   if (offlineLocked) {
@@ -334,17 +322,6 @@ export const ImageUploadScreen: React.FC<ImageUploadScreenProps> = ({
             ضغط الصور وحفظها في ذاكرة الهاتف · إخفاء اسم المريض للخصوصية · حفظ النصوص في Firestore (exams)
           </p>
         </div>
-
-        {isFirebaseConfigured && !auth?.currentUser && (
-          <button
-            type="button"
-            onClick={handleGoogleSyncSignIn}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-[#00695C] bg-teal-50 border border-teal-200 rounded-xl hover:bg-teal-100 transition-colors shrink-0"
-          >
-            <Cloud className="w-4 h-4" />
-            <span>تسجيل دخول Google لحفظ الفحوصات سحابياً</span>
-          </button>
-        )}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

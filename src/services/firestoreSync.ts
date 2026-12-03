@@ -13,9 +13,7 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
 import {
-  auth,
   db,
   handleFirestoreError,
   isFirebaseConfigured,
@@ -85,6 +83,7 @@ export const FirestoreExamService = {
   },
 
   async saveExamResult(exam: {
+    doctorUid: string;
     patientRef: string;
     patientLabel?: string;
     examDate: string;
@@ -98,7 +97,7 @@ export const FirestoreExamService = {
     localImageIds: string[];
   }): Promise<{ savedRecord: MedicalExamRecord; syncedToFirestore: boolean; syncNote?: string }> {
     const cleanPatientRef = sanitizeId(exam.patientRef).slice(0, 64);
-    const uid = auth?.currentUser?.uid || 'local';
+    const uid = sanitizeId(exam.doctorUid || 'local');
     const examId = sanitizeId(
       `${uid}_${cleanPatientRef}_${exam.examDate}`
     ).slice(0, 128);
@@ -137,11 +136,11 @@ export const FirestoreExamService = {
     allLocal.unshift(localRecord);
     writeLocalExams(allLocal);
 
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+    if (!isFirebaseConfigured || !db) {
       return {
         savedRecord: localRecord,
         syncedToFirestore: false,
-        syncNote: 'يرجى تسجيل الدخول بحساب Google لحفظ النتيجة النصية في Firestore (exams).',
+        syncNote: 'تم حفظ الفحص محلياً على الجهاز.',
       };
     }
 
@@ -150,7 +149,7 @@ export const FirestoreExamService = {
       const docRef = doc(db, 'exams', examId);
       const snap = await getDoc(docRef);
       const basePayload = {
-        doctorUid: auth.currentUser.uid,
+        doctorUid: uid,
         patientRef: cleanPatientRef,
         examDate: exam.examDate,
         examType: localRecord.examType,
@@ -190,17 +189,18 @@ export const FirestoreExamService = {
     }
   },
 
-  async fetchExamsFromFirestore(): Promise<MedicalExamRecord[]> {
+  async fetchExamsFromFirestore(doctorUid: string): Promise<MedicalExamRecord[]> {
     const local = readLocalExams();
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+    if (!isFirebaseConfigured || !db || !doctorUid) {
       return local;
     }
 
+    const uid = sanitizeId(doctorUid);
     const path = 'exams';
     try {
       const q = query(
         collection(db, path),
-        where('doctorUid', '==', auth.currentUser.uid),
+        where('doctorUid', '==', uid),
         orderBy('examDate', 'desc')
       );
       const snap = await getDocs(q);
@@ -237,22 +237,27 @@ export const FirestoreExamService = {
       writeLocalExams(merged);
       return merged;
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, path);
+      console.error('Firestore exams list error:', error);
+      return local;
     }
   },
 };
 
 export const FirestoreWeeklyUpdatesService = {
-  async saveUpdatesToFirestore(updates: GuidelineUpdate[]): Promise<number> {
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+  async saveUpdatesToFirestore(
+    doctorUid: string,
+    updates: GuidelineUpdate[]
+  ): Promise<number> {
+    if (!isFirebaseConfigured || !db || !doctorUid) {
       return 0;
     }
 
+    const uid = sanitizeId(doctorUid);
     let saved = 0;
     for (const u of updates) {
       if (!ApprovedSources.isApproved(u.source)) continue;
       const updateId = sanitizeId(
-        `${auth.currentUser.uid}_${u.date}_${u.source}_${u.title.slice(0, 40)}`
+        `${uid}_${u.date}_${u.source}_${u.title.slice(0, 40)}`
       ).slice(0, 128);
       const docPath = `weekly_updates/${updateId}`;
       try {
@@ -269,7 +274,7 @@ export const FirestoreWeeklyUpdatesService = {
               ? u.date
               : getTodayIsoDate(),
           labName: clampString(u.labName, 80),
-          createdBy: auth.currentUser.uid,
+          createdBy: uid,
           createdAt: serverTimestamp(),
         });
         saved++;
@@ -280,16 +285,19 @@ export const FirestoreWeeklyUpdatesService = {
     return saved;
   },
 
-  async fetchUpdatesFromFirestore(): Promise<GuidelineUpdate[]> {
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+  async fetchUpdatesFromFirestore(
+    doctorUid: string
+  ): Promise<GuidelineUpdate[]> {
+    if (!isFirebaseConfigured || !db || !doctorUid) {
       return [];
     }
 
+    const uid = sanitizeId(doctorUid);
     const path = 'weekly_updates';
     try {
       const q = query(
         collection(db, path),
-        where('createdBy', '==', auth.currentUser.uid),
+        where('createdBy', '==', uid),
         orderBy('date', 'desc')
       );
       const snap = await getDocs(q);
@@ -312,7 +320,8 @@ export const FirestoreWeeklyUpdatesService = {
       });
       return list;
     } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, path);
+      console.error('Firestore weekly_updates list error:', error);
+      return [];
     }
   },
 };
@@ -353,20 +362,25 @@ function mapUserDoc(uid: string, data: Record<string, unknown>): UserSubscriptio
 }
 
 export const FirestoreUserService = {
-  async ensureUserProfile(user: User): Promise<UserSubscriptionRecord | null> {
-    if (!isFirebaseConfigured || !db) return null;
-    const docPath = `users/${user.uid}`;
+  async ensureUserProfile(
+    doctorUid: string,
+    name: string,
+    phone: string
+  ): Promise<UserSubscriptionRecord | null> {
+    if (!isFirebaseConfigured || !db || !doctorUid) return null;
+    const uid = sanitizeId(doctorUid);
+    const docPath = `users/${uid}`;
     try {
-      const docRef = doc(db, 'users', user.uid);
+      const docRef = doc(db, 'users', uid);
       const snap = await getDoc(docRef);
       if (snap.exists()) {
-        return mapUserDoc(user.uid, snap.data() as Record<string, unknown>);
+        return mapUserDoc(uid, snap.data() as Record<string, unknown>);
       }
       await setDoc(docRef, {
-        uid: user.uid,
-        name: clampString(user.displayName || 'دكتور', 120) || 'دكتور',
-        phone: clampString(user.phoneNumber || '', 32),
-        email: clampString(user.email || '', 160),
+        uid,
+        name: clampString(name || 'دكتور', 120) || 'دكتور',
+        phone: clampString(phone || '', 32),
+        email: '',
         trialStartedAt: serverTimestamp(),
         isPaid: false,
         paidUntil: null,
@@ -378,15 +392,15 @@ export const FirestoreUserService = {
       const createdSnap = await getDoc(docRef);
       if (createdSnap.exists()) {
         return mapUserDoc(
-          user.uid,
+          uid,
           createdSnap.data() as Record<string, unknown>
         );
       }
       return {
-        uid: user.uid,
-        name: user.displayName || 'دكتور',
-        phone: user.phoneNumber || '',
-        email: user.email || '',
+        uid,
+        name: name || 'دكتور',
+        phone: phone || '',
+        email: '',
         trialStartedAtIso: new Date().toISOString(),
         isPaid: false,
         paidUntilIso: null,
@@ -400,12 +414,13 @@ export const FirestoreUserService = {
   },
 
   subscribeUserProfile(
-    uid: string,
+    doctorUid: string,
     onUpdate: (record: UserSubscriptionRecord) => void
   ): Unsubscribe {
-    if (!isFirebaseConfigured || !db) {
+    if (!isFirebaseConfigured || !db || !doctorUid) {
       return () => {};
     }
+    const uid = sanitizeId(doctorUid);
     const docRef = doc(db, 'users', uid);
     return onSnapshot(
       docRef,
@@ -421,22 +436,24 @@ export const FirestoreUserService = {
   },
 
   async requestPaymentActivation(
-    user: User,
+    doctorUid: string,
+    name: string,
     phone: string
   ): Promise<{ ok: boolean; error?: string }> {
     if (!isFirebaseConfigured || !db) {
       return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
     }
+    const uid = sanitizeId(doctorUid);
     const cleanPhone = clampString(phone, 32);
-    const docRef = doc(db, 'users', user.uid);
+    const docRef = doc(db, 'users', uid);
     try {
       const snap = await getDoc(docRef);
       if (!snap.exists()) {
         await setDoc(docRef, {
-          uid: user.uid,
-          name: clampString(user.displayName || 'دكتور', 120) || 'دكتور',
+          uid,
+          name: clampString(name || 'دكتور', 120) || 'دكتور',
           phone: cleanPhone,
-          email: clampString(user.email || '', 160),
+          email: '',
           trialStartedAt: serverTimestamp(),
           isPaid: false,
           paidUntil: null,
@@ -463,8 +480,8 @@ export const FirestoreUserService = {
     users: UserSubscriptionRecord[];
     error?: string;
   }> {
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
-      return { users: [], error: 'يرجى تسجيل الدخول بحساب Google أولا.' };
+    if (!isFirebaseConfigured || !db) {
+      return { users: [], error: 'إعدادات Firebase غير متوفرة.' };
     }
     try {
       const snap = await getDocs(collection(db, 'users'));
@@ -488,12 +505,12 @@ export const FirestoreUserService = {
   },
 
   async activateUserYear(uid: string): Promise<{ ok: boolean; error?: string }> {
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
-      return { ok: false, error: 'يرجى تسجيل الدخول بحساب المطور.' };
+    if (!isFirebaseConfigured || !db) {
+      return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
     }
     try {
       const paidUntilDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
-      await updateDoc(doc(db, 'users', uid), {
+      await updateDoc(doc(db, 'users', sanitizeId(uid)), {
         isPaid: true,
         paidUntil: Timestamp.fromDate(paidUntilDate),
         paymentRequested: false,
@@ -507,11 +524,11 @@ export const FirestoreUserService = {
   },
 
   async deactivateUser(uid: string): Promise<{ ok: boolean; error?: string }> {
-    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
-      return { ok: false, error: 'يرجى تسجيل الدخول بحساب المطور.' };
+    if (!isFirebaseConfigured || !db) {
+      return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
     }
     try {
-      await updateDoc(doc(db, 'users', uid), {
+      await updateDoc(doc(db, 'users', sanitizeId(uid)), {
         isPaid: false,
         updatedAt: serverTimestamp(),
       });
@@ -522,4 +539,3 @@ export const FirestoreUserService = {
     }
   },
 };
-

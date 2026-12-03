@@ -10,7 +10,6 @@ import {
   Phone,
   Wallet,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import { FirestoreUserService } from '../services/firestoreSync';
 import { TrialService } from '../services/storage';
 import { MediRefIcon } from './MediRefIcon';
@@ -18,7 +17,8 @@ import { MediRefIcon } from './MediRefIcon';
 const JAIB_WALLET_NUMBER = '773143897';
 
 interface SubscriptionScreenProps {
-  firebaseUser: User;
+  doctorUid: string;
+  doctorName: string;
   trialExpired: boolean;
   isSubscribed: boolean;
   paymentRequested: boolean;
@@ -30,7 +30,8 @@ interface SubscriptionScreenProps {
 }
 
 export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
-  firebaseUser,
+  doctorUid,
+  doctorName,
   trialExpired,
   isSubscribed,
   paymentRequested,
@@ -69,7 +70,8 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
 
     setSubmitting(true);
     const res = await FirestoreUserService.requestPaymentActivation(
-      firebaseUser,
+      doctorUid,
+      doctorName,
       trimmedPhone
     );
     setSubmitting(false);

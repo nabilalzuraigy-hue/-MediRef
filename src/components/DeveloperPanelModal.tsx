@@ -160,7 +160,7 @@ export const DeveloperPanelModal: React.FC<DeveloperPanelModalProps> = ({
         res.error.includes('Missing or insufficient permissions')
       ) {
         setLoadError(
-          'حساب Google الحالي غير مخول في قواعد Firestore لقراءة قائمة جميع المستخدمين. سجّل الدخول بحساب المطور المعتمد (nabilalzuraigy@gmail.com) ثم أعد المحاولة.'
+          'قواعد Firestore الحالية تمنع قراءة قائمة المستخدمين. يرجى تحديث قواعد Firestore المرفقة في لوحة مشروع mediref-ar ثم الضغط على تحديث القائمة.'
         );
       } else {
         setLoadError(res.error);

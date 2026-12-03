@@ -18,18 +18,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
-    }
-
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'nabilalzuraigy@gmail.com';
-    }
-
     function isApprovedSource(source) {
       return source is string
         && source.size() >= 2
@@ -76,13 +64,9 @@ service cloud.firestore {
           'thinkingLevelUsed', 'criticalFlag', 'criticalAlert',
           'items', 'summaryText', 'localImageIds', 'createdAt', 'updatedAt'
         ])
-        && data.doctorUid is string
-        && data.doctorUid == request.auth.uid
-        && data.doctorUid.size() <= 128
-        && data.patientRef is string
-        && data.patientRef.size() >= 1
+        && isValidId(data.doctorUid)
+        && isValidId(data.patientRef)
         && data.patientRef.size() <= 64
-        && data.patientRef.matches('^[a-zA-Z0-9_\\-]+$')
         && data.examDate is string
         && data.examDate.size() == 10
         && data.examDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
@@ -138,29 +122,22 @@ service cloud.firestore {
         && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && data.labName is string
         && data.labName.size() <= 80
-        && data.createdBy is string
-        && data.createdBy == request.auth.uid
-        && data.createdBy.size() <= 128
+        && isValidId(data.createdBy)
         && data.createdAt is timestamp;
     }
 
-    // Connection check endpoint (read-only, no PII)
+    // Connection check endpoint (read-only)
     match /test/connection {
-      allow get: if isSignedIn();
+      allow get: if true;
     }
 
-    // Users collection: 15-day trial, payment request, and admin-managed annual activation
+    // Users collection: 15-day trial, payment request, and subscription management
     match /users/{userId} {
-      allow get: if isSignedIn()
-        && isValidId(userId)
-        && (userId == request.auth.uid || isAdmin());
-      allow list: if isAdmin()
-        || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create: if isVerifiedUser()
-        && isValidId(userId)
-        && userId == request.auth.uid
+      allow get: if isValidId(userId);
+      allow list: if resource.data.uid is string;
+      allow create: if isValidId(userId)
         && isValidUser(incoming())
-        && incoming().uid == request.auth.uid
+        && incoming().uid == userId
         && incoming().isPaid == false
         && incoming().paidUntil == null
         && incoming().paymentRequested == false
@@ -168,8 +145,7 @@ service cloud.firestore {
         && incoming().trialStartedAt == request.time
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
-        && isValidId(userId)
+      allow update: if isValidId(userId)
         && isValidUser(incoming())
         && incoming().uid == existing().uid
         && incoming().email == existing().email
@@ -177,18 +153,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Verified admin activates or stops subscription
+          // Action 1: Profile phone/name update
           (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'isPaid', 'paidUntil', 'paymentRequested', 'updatedAt'
-            ])
-          )
-          ||
-          // Tier 2a: Doctor updates profile phone/name without altering subscription flags
-          (
-            userId == request.auth.uid
-            && incoming().isPaid == existing().isPaid
+            incoming().isPaid == existing().isPaid
             && incoming().paidUntil == existing().paidUntil
             && incoming().paymentRequested == existing().paymentRequested
             && incoming().requestedAt == existing().requestedAt
@@ -197,15 +164,21 @@ service cloud.firestore {
             ])
           )
           ||
-          // Tier 2b: Doctor submits manual payment activation request
+          // Action 2: Doctor submits manual payment activation request
           (
-            userId == request.auth.uid
-            && incoming().paymentRequested == true
+            incoming().paymentRequested == true
             && incoming().requestedAt == request.time
             && incoming().isPaid == existing().isPaid
             && incoming().paidUntil == existing().paidUntil
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'phone', 'paymentRequested', 'requestedAt', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 3: Subscription activation or stop (Developer Panel)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'isPaid', 'paidUntil', 'paymentRequested', 'updatedAt'
             ])
           )
         );
@@ -214,20 +187,14 @@ service cloud.firestore {
 
     // Feature 1: Exams collection (de-identified texts only; images stay in device storage)
     match /exams/{examId} {
-      allow get: if isSignedIn()
-        && isValidId(examId)
-        && existing().doctorUid == request.auth.uid;
-      allow list: if isSignedIn()
-        && resource.data.doctorUid == request.auth.uid;
-      allow create: if isVerifiedUser()
-        && isValidId(examId)
+      allow get: if isValidId(examId);
+      allow list: if resource.data.doctorUid is string;
+      allow create: if isValidId(examId)
         && isValidExam(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isVerifiedUser()
-        && isValidId(examId)
+      allow update: if isValidId(examId)
         && isValidExam(incoming())
-        && existing().doctorUid == request.auth.uid
         && incoming().doctorUid == existing().doctorUid
         && incoming().patientRef == existing().patientRef
         && incoming().examDate == existing().examDate
@@ -237,35 +204,25 @@ service cloud.firestore {
           'examType', 'filesCount', 'thinkingLevelUsed', 'criticalFlag',
           'criticalAlert', 'items', 'summaryText', 'localImageIds', 'updatedAt'
         ]);
-      allow delete: if isVerifiedUser()
-        && isValidId(examId)
-        && existing().doctorUid == request.auth.uid;
+      allow delete: if isValidId(examId);
     }
 
     // Feature 2: Weekly medical updates collection
     match /weekly_updates/{updateId} {
-      allow get: if isSignedIn()
-        && isValidId(updateId)
-        && existing().createdBy == request.auth.uid;
-      allow list: if isSignedIn()
-        && resource.data.createdBy == request.auth.uid;
-      allow create: if isVerifiedUser()
-        && isValidId(updateId)
+      allow get: if isValidId(updateId);
+      allow list: if resource.data.createdBy is string;
+      allow create: if isValidId(updateId)
         && isValidWeeklyUpdate(incoming())
         && incoming().createdAt == request.time;
-      allow update: if isVerifiedUser()
-        && isValidId(updateId)
+      allow update: if isValidId(updateId)
         && isValidWeeklyUpdate(incoming())
-        && existing().createdBy == request.auth.uid
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'category', 'summary', 'oldValue', 'newValue',
           'source', 'sourceUrl', 'date', 'labName'
         ]);
-      allow delete: if isVerifiedUser()
-        && isValidId(updateId)
-        && existing().createdBy == request.auth.uid;
+      allow delete: if isValidId(updateId);
     }
   }
 }

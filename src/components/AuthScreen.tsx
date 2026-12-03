@@ -6,8 +6,11 @@ import {
   ArrowRight,
   Loader2,
   ShieldCheck,
+  User,
+  Phone,
 } from 'lucide-react';
-import { signInWithGoogle } from '../firebase';
+import { FirestoreUserService } from '../services/firestoreSync';
+import { TrialService } from '../services/storage';
 import { MediRefIcon } from './MediRefIcon';
 
 export const SCIENTIFIC_INTEGRITY_POINTS = [
@@ -25,19 +28,39 @@ interface AuthScreenProps {
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
-  const [step, setStep] = useState<'pledge' | 'google'>('pledge');
+  const [step, setStep] = useState<'pledge' | 'register'>('pledge');
+  const [name, setName] = useState(() =>
+    TrialService.getDoctorName() === 'دكتور' ? '' : TrialService.getDoctorName()
+  );
+  const [phone, setPhone] = useState(() => TrialService.getDoctorPhone());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleGoogleSignIn = async () => {
+  const handleEnterApp = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError('');
-    setLoading(true);
-    const res = await signInWithGoogle();
-    setLoading(false);
-    if (res.error) {
-      setError(res.error);
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    if (cleanName.length < 2) {
+      setError('يرجى كتابة اسم الطبيب.');
       return;
     }
+    if (cleanPhone.length < 6) {
+      setError('يرجى إدخال رقم تلفون صحيح.');
+      return;
+    }
+
+    setLoading(true);
+    const uid = TrialService.ensureTrialStarted(cleanName, cleanPhone);
+    const profile = await FirestoreUserService.ensureUserProfile(
+      uid,
+      cleanName,
+      cleanPhone
+    );
+    if (profile) {
+      TrialService.syncFromFirestoreUser(profile);
+    }
+    setLoading(false);
     onSuccess();
   };
 
@@ -60,7 +83,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
         <div className="w-full max-w-3xl bg-white border border-slate-200/80 rounded-2xl shadow-sm p-6 md:p-10">
           {step === 'pledge' ? (
             <div className="space-y-6">
-              {/* Place 3: Scientific Integrity Screen before registration — 90x90 centered at top */}
+              {/* Scientific Integrity Screen before registration — 90x90 centered at top */}
               <div className="flex flex-col items-center text-center space-y-3 pb-4 border-b border-slate-100">
                 <MediRefIcon size={90} />
                 <div>
@@ -68,7 +91,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
                     أمانة علمية - اقرأ بعناية
                   </h2>
                   <p className="text-sm text-slate-600 mt-1">
-                    يرجى قراءة ضوابط الأمانة العلمية كاملة والموافقة عليها للمتابعة إلى تسجيل الدخول
+                    يرجى قراءة ضوابط الأمانة العلمية كاملة والموافقة عليها للمتابعة
                   </p>
                 </div>
               </div>
@@ -88,7 +111,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
 
               <button
                 type="button"
-                onClick={() => setStep('google')}
+                onClick={() => setStep('register')}
                 className="w-full py-4 px-6 text-base font-bold text-white bg-[#00695C] hover:bg-[#00897B] rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="w-5 h-5" />
@@ -96,14 +119,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
               </button>
             </div>
           ) : (
-            <div className="space-y-6">
+            <form onSubmit={(e) => void handleEnterApp(e)} className="space-y-6">
               <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
                 <div>
                   <h2 className="text-xl font-bold text-slate-900">
-                    أهلا بك دكتور - تسجيل الدخول بحساب Google
+                    أهلا بك دكتور - تسجيل سريع
                   </h2>
                   <p className="text-sm text-slate-600 mt-0.5">
-                    تمت الموافقة على الأمانة العلمية · المصادقة عبر Firebase Auth (Google فقط)
+                    تمت الموافقة على الأمانة العلمية · تجربة مجانية لمدة 15 يوم
                   </p>
                 </div>
                 <button
@@ -122,26 +145,70 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
                 </div>
               )}
 
-              <div className="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-5 flex items-start gap-3 text-xs text-slate-700 leading-relaxed">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="reg-doctor-name"
+                    className="block text-xs font-bold text-slate-700"
+                  >
+                    اسم الطبيب
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="reg-doctor-name"
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="د. محمد أحمد"
+                      className="w-full pr-10 pl-4 py-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00695C]"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="reg-doctor-phone"
+                    className="block text-xs font-bold text-slate-700"
+                  >
+                    رقم التلفون
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="reg-doctor-phone"
+                      type="tel"
+                      dir="ltr"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="77xxxxxxx"
+                      className="w-full pr-10 pl-4 py-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#00695C] text-right"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-4 flex items-start gap-3 text-xs text-slate-700 leading-relaxed">
                 <ShieldCheck className="w-5 h-5 text-[#00695C] shrink-0 mt-0.5" />
                 <span>
-                  يُستخدم حساب Google للمصادقة الآمنة وتشغيل Firebase AI Logic وحفظ نصوص الفحوصات في Firestore (`exams` و`weekly_updates`)، بينما تبقى صور الفحوصات وملفات المرضى في جهازك فقط.
+                  يُحفظ ملف الاشتراك ونتائج الفحوصات المجهولة الهوية في Firestore، بينما تبقى صور الفحوصات وملفات المرضى في جهازك فقط.
                 </span>
               </div>
 
               <button
-                type="button"
+                type="submit"
                 disabled={loading}
-                onClick={() => void handleGoogleSignIn()}
                 className="w-full py-4 px-6 text-base font-bold text-white bg-[#00695C] hover:bg-[#00897B] disabled:bg-slate-300 disabled:text-slate-500 rounded-2xl shadow-sm transition-colors flex items-center justify-center gap-3"
               >
                 {loading ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin" />
-                    <span>جاري تسجيل الدخول عبر Google...</span>
+                    <span>جاري تجهيز الحساب...</span>
                   </>
                 ) : (
-                  <span>تسجيل الدخول بحساب Google</span>
+                  <span>دخول وبدء التجربة المجانية (15 يوم)</span>
                 )}
               </button>
 
@@ -152,10 +219,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
                 </div>
                 <div className="flex items-center gap-2">
                   <Wifi className="w-4 h-4 text-[#00897B] shrink-0" />
-                  <span>أونلاين: الذكاء + قراءة الصور + التحديثات الأسبوعية</span>
+                  <span>أونلاين: التحليل + قراءة الصور + التحديثات الأسبوعية</span>
                 </div>
               </div>
-            </div>
+            </form>
           )}
         </div>
       </main>

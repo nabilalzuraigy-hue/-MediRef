@@ -3,12 +3,10 @@ import {
   RefreshCw,
   ExternalLink,
   CheckCircle2,
-  Cloud,
   Lock,
   Loader2,
 } from 'lucide-react';
 import { GuidelineUpdateService } from '../services/storage';
-import { auth, isFirebaseConfigured, signInWithGoogle } from '../firebase';
 import type { GuidelineUpdate } from '../types/medical';
 
 interface MedicalNewsScreenProps {
@@ -59,17 +57,6 @@ export const MedicalNewsScreen: React.FC<MedicalNewsScreenProps> = ({
     onUnreadChange();
   };
 
-  const handleGoogleSync = async () => {
-    const res = await signInWithGoogle();
-    if (res.error) {
-      setError(res.error);
-      return;
-    }
-    const merged = await GuidelineUpdateService.syncFromFirestore();
-    setUpdates(merged);
-    setSyncMessage('✅ تم ربط حساب Google للمزامنة مع مجموعة weekly_updates.');
-  };
-
   if (offlineLocked) {
     return (
       <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center max-w-lg mx-auto space-y-4">
@@ -106,16 +93,6 @@ export const MedicalNewsScreen: React.FC<MedicalNewsScreenProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isFirebaseConfigured && !auth?.currentUser && (
-            <button
-              type="button"
-              onClick={() => void handleGoogleSync()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#00695C] bg-teal-50 border border-teal-200 rounded-xl hover:bg-teal-100 transition-colors"
-            >
-              <Cloud className="w-4 h-4" />
-              <span>مزامنة Firestore</span>
-            </button>
-          )}
           <button
             type="button"
             disabled={loading}

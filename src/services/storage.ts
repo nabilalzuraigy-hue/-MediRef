@@ -8,10 +8,11 @@ import type {
 } from '../types/medical';
 import { ApprovedSources } from './validator';
 import { FirestoreWeeklyUpdatesService } from './firestoreSync';
-import { FirebaseAIService } from './firebaseAI';
+import { GeminiMedicalService } from './medicalAI';
 
 const KEYS = {
   registered: 'mediref_registered',
+  doctorUid: 'mediref_doctor_uid',
   doctorName: 'mediref_doctor_name',
   doctorEmail: 'mediref_doctor_email',
   doctorPhone: 'mediref_doctor_phone',
@@ -30,6 +31,14 @@ const KEYS = {
 
 export const TRIAL_DAYS = 15;
 
+function createSafeDoctorUid(): string {
+  const rand =
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)
+      : Math.random().toString(36).slice(2, 14);
+  return `doc_${Date.now()}_${rand}`;
+}
+
 export const TrialService = {
   isRegistered(): boolean {
     return localStorage.getItem(KEYS.registered) === 'true';
@@ -41,6 +50,16 @@ export const TrialService = {
 
   markGuideSeen(): void {
     localStorage.setItem(KEYS.guideSeen, 'true');
+  },
+
+  getDoctorUid(): string {
+    const existing = localStorage.getItem(KEYS.doctorUid);
+    if (existing && /^[a-zA-Z0-9_\-]+$/.test(existing)) {
+      return existing;
+    }
+    const created = createSafeDoctorUid();
+    localStorage.setItem(KEYS.doctorUid, created);
+    return created;
   },
 
   getDoctorName(): string {
@@ -63,23 +82,40 @@ export const TrialService = {
     return localStorage.getItem(KEYS.paidUntil) || null;
   },
 
-  ensureTrialStarted(name: string, email: string): void {
+  ensureTrialStarted(name: string, phone: string): string {
+    const uid = this.getDoctorUid();
     const cleanName = name.trim() || 'دكتور';
-    const cleanEmail = email.trim();
+    const cleanPhone = phone.trim();
     localStorage.setItem(KEYS.registered, 'true');
     localStorage.setItem(KEYS.doctorName, cleanName);
-    if (cleanEmail) {
-      localStorage.setItem(KEYS.doctorEmail, cleanEmail);
+    if (cleanPhone) {
+      localStorage.setItem(KEYS.doctorPhone, cleanPhone);
     }
     if (!localStorage.getItem(KEYS.trialStart)) {
       localStorage.setItem(KEYS.trialStart, new Date().toISOString());
       localStorage.setItem(KEYS.isSubscribed, 'false');
       localStorage.setItem(KEYS.offlineLimited, 'false');
     }
+    return uid;
+  },
+
+  signOutLocal(): void {
+    localStorage.removeItem(KEYS.registered);
+    localStorage.removeItem(KEYS.doctorUid);
+    localStorage.removeItem(KEYS.doctorName);
+    localStorage.removeItem(KEYS.doctorEmail);
+    localStorage.removeItem(KEYS.doctorPhone);
+    localStorage.removeItem(KEYS.isSubscribed);
+    localStorage.removeItem(KEYS.paidUntil);
+    localStorage.removeItem(KEYS.paymentRequested);
+    localStorage.removeItem(KEYS.offlineLimited);
   },
 
   syncFromFirestoreUser(record: UserSubscriptionRecord): void {
     localStorage.setItem(KEYS.registered, 'true');
+    if (record.uid && /^[a-zA-Z0-9_\-]+$/.test(record.uid)) {
+      localStorage.setItem(KEYS.doctorUid, record.uid);
+    }
     if (record.name) {
       localStorage.setItem(KEYS.doctorName, record.name);
     }
@@ -281,8 +317,9 @@ export const GuidelineUpdateService = {
 
   async syncFromFirestore(): Promise<GuidelineUpdate[]> {
     try {
+      const doctorUid = TrialService.getDoctorUid();
       const remote =
-        await FirestoreWeeklyUpdatesService.fetchUpdatesFromFirestore();
+        await FirestoreWeeklyUpdatesService.fetchUpdatesFromFirestore(doctorUid);
       if (remote.length > 0) {
         this.saveUpdates(remote);
       }
@@ -297,7 +334,7 @@ export const GuidelineUpdateService = {
     syncedCount?: number;
     error?: string;
   }> {
-    const res = await FirebaseAIService.fetchWeeklyUpdates();
+    const res = await GeminiMedicalService.fetchWeeklyUpdates();
     if (res.error) {
       return { updates: [], error: res.error };
     }
@@ -306,8 +343,12 @@ export const GuidelineUpdateService = {
     this.markCheckedNow();
     let syncedCount = 0;
     if (updates.length > 0) {
+      const doctorUid = TrialService.getDoctorUid();
       syncedCount =
-        await FirestoreWeeklyUpdatesService.saveUpdatesToFirestore(updates);
+        await FirestoreWeeklyUpdatesService.saveUpdatesToFirestore(
+          doctorUid,
+          updates
+        );
     }
     return { updates, syncedCount };
   },
@@ -323,6 +364,6 @@ export interface ExamAnalysisResponse {
 }
 
 export const MedicalAIService = {
-  analyzeCase: FirebaseAIService.analyzeCase,
-  analyzeMedicalExamBatch: FirebaseAIService.analyzeMedicalExamBatch,
+  analyzeCase: GeminiMedicalService.analyzeCase,
+  analyzeMedicalExamBatch: GeminiMedicalService.analyzeMedicalExamBatch,
 };
