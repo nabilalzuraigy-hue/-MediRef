@@ -9,7 +9,7 @@ import {
 import {
   doc,
   getDocFromServer,
-  getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 import defaultFirebaseConfig from '../firebase-applet-config.json';
@@ -87,9 +87,11 @@ let auth: Auth | null = null;
 
 if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
-  db = firestoreDatabaseId
-    ? getFirestore(app, firestoreDatabaseId)
-    : getFirestore(app);
+  db = initializeFirestore(
+    app,
+    { experimentalAutoDetectLongPolling: true },
+    firestoreDatabaseId || undefined
+  );
   auth = getAuth(app);
 }
 
@@ -124,15 +126,20 @@ export function handleFirestoreError(
 
 export async function testConnection(): Promise<boolean> {
   if (!db) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline')
-    ) {
-      console.error('Please check your Firebase configuration.');
+    const msg = error instanceof Error ? error.message : '';
+    if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+      // Server responded (rules active, user just not signed in yet)
+      return true;
+    }
+    if (msg.includes('the client is offline')) {
+      console.warn('Firestore is currently offline; local device storage remains active.');
     }
     return false;
   }
