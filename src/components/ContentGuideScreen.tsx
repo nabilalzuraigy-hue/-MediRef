@@ -10,10 +10,12 @@ import { MediRefIcon } from './MediRefIcon';
 
 interface ContentGuideScreenProps {
   onComplete: () => void;
+  onLogoTap?: () => void;
 }
 
 export const ContentGuideScreen: React.FC<ContentGuideScreenProps> = ({
   onComplete,
+  onLogoTap,
 }) => {
   const [slide, setSlide] = useState(0);
   const totalSlides = 3;
@@ -23,7 +25,9 @@ export const ContentGuideScreen: React.FC<ContentGuideScreenProps> = ({
       {/* Header: 48x48 Icon + MediRef AR + مرجع سريري بالعربي on the right */}
       <header className="sticky top-0 z-30 h-20 bg-[#00695C] text-white shadow-sm px-4 md:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 shrink-0">
-          <MediRefIcon size={48} />
+          <div onClick={onLogoTap} className="cursor-pointer select-none">
+            <MediRefIcon size={48} />
+          </div>
           <div className="text-right">
             <h1 className="text-xl font-bold tracking-tight text-white leading-tight">
               MediRef AR

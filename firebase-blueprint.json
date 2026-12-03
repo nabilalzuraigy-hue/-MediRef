@@ -1,5 +1,81 @@
 {
   "entities": {
+    "UserSubscription": {
+      "title": "UserSubscription",
+      "description": "Doctor trial and annual subscription state stored in Firestore users collection.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Doctor display name."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Doctor phone number for activation contact."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Doctor email from Google Auth."
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the 15-day free trial started."
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Whether the annual subscription is currently active (admin-controlled only)."
+        },
+        "paidUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable expiration timestamp for the active annual subscription (admin-controlled only)."
+        },
+        "paymentRequested": {
+          "type": "boolean",
+          "description": "Whether the doctor clicked 'لقد دفعت، اطلب التفعيل'."
+        },
+        "requestedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable server timestamp of the latest payment activation request."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "phone",
+        "email",
+        "trialStartedAt",
+        "isPaid",
+        "paidUntil",
+        "paymentRequested",
+        "requestedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "MedicalExam": {
       "title": "MedicalExam",
       "description": "De-identified medical exam text result (up to 5 compressed images or 5 PDF pages per patient per day stored locally on device, text saved in Firestore).",
@@ -175,6 +251,10 @@
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserSubscription" },
+      "description": "Doctor trial (15 days), manual payment request state, and admin-managed annual subscription status."
+    },
     "/exams/{examId}": {
       "schema": { "$ref": "#/entities/MedicalExam" },
       "description": "De-identified lab and imaging analysis results saved per doctor and anonymized patientRef/day."

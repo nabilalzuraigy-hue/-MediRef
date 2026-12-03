@@ -3,12 +3,17 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
+  updateDoc,
   where,
+  type Unsubscribe,
 } from 'firebase/firestore';
+import type { User } from 'firebase/auth';
 import {
   auth,
   db,
@@ -21,6 +26,7 @@ import type {
   ExamItem,
   GuidelineUpdate,
   MedicalExamRecord,
+  UserSubscriptionRecord,
 } from '../types/medical';
 
 const LOCAL_EXAMS_KEY = 'mediref_local_exams_v1';
@@ -310,3 +316,210 @@ export const FirestoreWeeklyUpdatesService = {
     }
   },
 };
+
+function timestampToIso(val: unknown): string | null {
+  if (!val) return null;
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString();
+  }
+  if (
+    typeof val === 'object' &&
+    val !== null &&
+    'toDate' in val &&
+    typeof (val as { toDate: () => Date }).toDate === 'function'
+  ) {
+    return (val as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+  }
+  return null;
+}
+
+function mapUserDoc(uid: string, data: Record<string, unknown>): UserSubscriptionRecord {
+  return {
+    uid: String(data.uid || uid),
+    name: String(data.name || 'دكتور'),
+    phone: String(data.phone || ''),
+    email: String(data.email || ''),
+    trialStartedAtIso:
+      timestampToIso(data.trialStartedAt) || new Date().toISOString(),
+    isPaid: Boolean(data.isPaid),
+    paidUntilIso: timestampToIso(data.paidUntil),
+    paymentRequested: Boolean(data.paymentRequested),
+    requestedAtIso: timestampToIso(data.requestedAt),
+  };
+}
+
+export const FirestoreUserService = {
+  async ensureUserProfile(user: User): Promise<UserSubscriptionRecord | null> {
+    if (!isFirebaseConfigured || !db) return null;
+    const docPath = `users/${user.uid}`;
+    try {
+      const docRef = doc(db, 'users', user.uid);
+      const snap = await getDoc(docRef);
+      if (snap.exists()) {
+        return mapUserDoc(user.uid, snap.data() as Record<string, unknown>);
+      }
+      await setDoc(docRef, {
+        uid: user.uid,
+        name: clampString(user.displayName || 'دكتور', 120) || 'دكتور',
+        phone: clampString(user.phoneNumber || '', 32),
+        email: clampString(user.email || '', 160),
+        trialStartedAt: serverTimestamp(),
+        isPaid: false,
+        paidUntil: null,
+        paymentRequested: false,
+        requestedAt: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      const createdSnap = await getDoc(docRef);
+      if (createdSnap.exists()) {
+        return mapUserDoc(
+          user.uid,
+          createdSnap.data() as Record<string, unknown>
+        );
+      }
+      return {
+        uid: user.uid,
+        name: user.displayName || 'دكتور',
+        phone: user.phoneNumber || '',
+        email: user.email || '',
+        trialStartedAtIso: new Date().toISOString(),
+        isPaid: false,
+        paidUntilIso: null,
+        paymentRequested: false,
+        requestedAtIso: null,
+      };
+    } catch (error) {
+      console.error('Firestore users sync error:', docPath, error);
+      return null;
+    }
+  },
+
+  subscribeUserProfile(
+    uid: string,
+    onUpdate: (record: UserSubscriptionRecord) => void
+  ): Unsubscribe {
+    if (!isFirebaseConfigured || !db) {
+      return () => {};
+    }
+    const docRef = doc(db, 'users', uid);
+    return onSnapshot(
+      docRef,
+      (snap) => {
+        if (snap.exists()) {
+          onUpdate(mapUserDoc(uid, snap.data() as Record<string, unknown>));
+        }
+      },
+      (error) => {
+        console.error(`Firestore users snapshot error (users/${uid}):`, error);
+      }
+    );
+  },
+
+  async requestPaymentActivation(
+    user: User,
+    phone: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (!isFirebaseConfigured || !db) {
+      return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
+    }
+    const cleanPhone = clampString(phone, 32);
+    const docRef = doc(db, 'users', user.uid);
+    try {
+      const snap = await getDoc(docRef);
+      if (!snap.exists()) {
+        await setDoc(docRef, {
+          uid: user.uid,
+          name: clampString(user.displayName || 'دكتور', 120) || 'دكتور',
+          phone: cleanPhone,
+          email: clampString(user.email || '', 160),
+          trialStartedAt: serverTimestamp(),
+          isPaid: false,
+          paidUntil: null,
+          paymentRequested: false,
+          requestedAt: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await updateDoc(docRef, {
+        phone: cleanPhone,
+        paymentRequested: true,
+        requestedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return { ok: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: msg };
+    }
+  },
+
+  async listAllUsers(): Promise<{
+    users: UserSubscriptionRecord[];
+    error?: string;
+  }> {
+    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+      return { users: [], error: 'يرجى تسجيل الدخول بحساب Google أولا.' };
+    }
+    try {
+      const snap = await getDocs(collection(db, 'users'));
+      const list: UserSubscriptionRecord[] = [];
+      snap.forEach((d) => {
+        list.push(mapUserDoc(d.id, d.data() as Record<string, unknown>));
+      });
+      list.sort((a, b) => {
+        if (a.paymentRequested !== b.paymentRequested) {
+          return a.paymentRequested ? -1 : 1;
+        }
+        const aTime = Date.parse(a.requestedAtIso || a.trialStartedAtIso) || 0;
+        const bTime = Date.parse(b.requestedAtIso || b.trialStartedAtIso) || 0;
+        return bTime - aTime;
+      });
+      return { users: list };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return { users: [], error: msg };
+    }
+  },
+
+  async activateUserYear(uid: string): Promise<{ ok: boolean; error?: string }> {
+    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+      return { ok: false, error: 'يرجى تسجيل الدخول بحساب المطور.' };
+    }
+    try {
+      const paidUntilDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+      await updateDoc(doc(db, 'users', uid), {
+        isPaid: true,
+        paidUntil: Timestamp.fromDate(paidUntilDate),
+        paymentRequested: false,
+        updatedAt: serverTimestamp(),
+      });
+      return { ok: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: msg };
+    }
+  },
+
+  async deactivateUser(uid: string): Promise<{ ok: boolean; error?: string }> {
+    if (!isFirebaseConfigured || !db || !auth?.currentUser) {
+      return { ok: false, error: 'يرجى تسجيل الدخول بحساب المطور.' };
+    }
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        isPaid: false,
+        updatedAt: serverTimestamp(),
+      });
+      return { ok: true };
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: msg };
+    }
+  },
+};
+

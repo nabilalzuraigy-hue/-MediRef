@@ -127,3 +127,16 @@ export type ActiveTab =
   | 'patients'
   | 'calculators'
   | 'news';
+
+export interface UserSubscriptionRecord {
+  uid: string;
+  name: string;
+  phone: string;
+  email: string;
+  trialStartedAtIso: string;
+  isPaid: boolean;
+  paidUntilIso: string | null;
+  paymentRequested: boolean;
+  requestedAtIso: string | null;
+}
+

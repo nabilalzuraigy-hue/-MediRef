@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   BrainCircuit,
@@ -18,6 +18,7 @@ import { SplashScreen } from './components/SplashScreen';
 import { AuthScreen } from './components/AuthScreen';
 import { ContentGuideScreen } from './components/ContentGuideScreen';
 import { SubscriptionScreen } from './components/SubscriptionScreen';
+import { DeveloperPanelModal } from './components/DeveloperPanelModal';
 import { HomeScreen } from './components/HomeScreen';
 import { AnalyzeScreen } from './components/AnalyzeScreen';
 import { LibraryScreen } from './components/LibraryScreen';
@@ -28,6 +29,7 @@ import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
 import { auth, signOutFirebase } from './firebase';
+import { FirestoreUserService } from './services/firestoreSync';
 import { GuidelineUpdateService, TrialService } from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';
 
@@ -55,15 +57,22 @@ export function App() {
   );
   const [showGuide, setShowGuide] = useState<boolean>(false);
   const [showSubscription, setShowSubscription] = useState<boolean>(false);
+  const [showDeveloperPanel, setShowDeveloperPanel] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [doctorName, setDoctorName] = useState(() =>
     TrialService.getDoctorName()
   );
+  const [doctorPhone, setDoctorPhone] = useState(() =>
+    TrialService.getDoctorPhone()
+  );
   const [daysLeft, setDaysLeft] = useState(() => TrialService.daysLeft());
   const [isSubscribed, setIsSubscribed] = useState(() =>
     TrialService.isSubscribed()
+  );
+  const [paymentRequested, setPaymentRequested] = useState(() =>
+    TrialService.isPaymentRequested()
   );
   const [offlineLimited, setOfflineLimited] = useState(() =>
     TrialService.isOfflineLimited()
@@ -76,10 +85,32 @@ export function App() {
     GuidelineUpdateService.getSavedUpdates().slice(0, 2)
   );
 
+  const logoTapCountRef = useRef(0);
+  const logoTapTimerRef = useRef<number | null>(null);
+
+  const handleSecretLogoTap = () => {
+    logoTapCountRef.current += 1;
+    if (logoTapTimerRef.current !== null) {
+      window.clearTimeout(logoTapTimerRef.current);
+    }
+    if (logoTapCountRef.current >= 5) {
+      logoTapCountRef.current = 0;
+      logoTapTimerRef.current = null;
+      setShowDeveloperPanel(true);
+      return;
+    }
+    logoTapTimerRef.current = window.setTimeout(() => {
+      logoTapCountRef.current = 0;
+      logoTapTimerRef.current = null;
+    }, 2500);
+  };
+
   const syncAccountState = () => {
     setDoctorName(TrialService.getDoctorName());
+    setDoctorPhone(TrialService.getDoctorPhone());
     setDaysLeft(TrialService.daysLeft());
     setIsSubscribed(TrialService.isSubscribed());
+    setPaymentRequested(TrialService.isPaymentRequested());
     setOfflineLimited(TrialService.isOfflineLimited());
   };
 
@@ -98,7 +129,13 @@ export function App() {
       setAuthChecked(true);
       return;
     }
-    const unsub = onAuthStateChanged(auth, (user) => {
+    let unsubUserDoc: (() => void) | null = null;
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (unsubUserDoc) {
+        unsubUserDoc();
+        unsubUserDoc = null;
+      }
       setFirebaseUser(user);
       setAuthChecked(true);
       if (user) {
@@ -113,12 +150,47 @@ export function App() {
         setShowSubscription(
           !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
         );
+
+        void FirestoreUserService.ensureUserProfile(user).then((record) => {
+          if (record) {
+            TrialService.syncFromFirestoreUser(record);
+            syncAccountState();
+            setShowSubscription(
+              !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
+            );
+          }
+        });
+
+        unsubUserDoc = FirestoreUserService.subscribeUserProfile(
+          user.uid,
+          (record) => {
+            TrialService.syncFromFirestoreUser(record);
+            syncAccountState();
+            if (TrialService.isSubscribed()) {
+              setShowSubscription(false);
+            } else if (
+              !TrialService.isTrialActive() &&
+              !TrialService.isOfflineLimited()
+            ) {
+              setShowSubscription(true);
+            }
+          }
+        );
+
         void GuidelineUpdateService.syncFromFirestore().then(() => {
           syncUpdatesState();
         });
+      } else {
+        setShowDeveloperPanel(false);
       }
     });
-    return () => unsub();
+
+    return () => {
+      unsubAuth();
+      if (unsubUserDoc) {
+        unsubUserDoc();
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -163,34 +235,52 @@ export function App() {
 
   if (showGuide) {
     return (
-      <ContentGuideScreen
-        onComplete={() => {
-          TrialService.markGuideSeen();
-          setShowGuide(false);
-        }}
-      />
+      <>
+        <ContentGuideScreen
+          onLogoTap={handleSecretLogoTap}
+          onComplete={() => {
+            TrialService.markGuideSeen();
+            setShowGuide(false);
+          }}
+        />
+        <DeveloperPanelModal
+          open={showDeveloperPanel}
+          onClose={() => setShowDeveloperPanel(false)}
+          onUsersUpdated={syncAccountState}
+        />
+      </>
     );
   }
 
   if (showSubscription) {
     return (
-      <SubscriptionScreen
-        trialExpired={!TrialService.isTrialActive()}
-        isSubscribed={isSubscribed}
-        onSubscribed={() => {
-          syncAccountState();
-          setShowSubscription(false);
-        }}
-        onContinueOffline={() => {
-          syncAccountState();
-          setShowSubscription(false);
-        }}
-        onBack={
-          TrialService.isTrialActive() || offlineLimited
-            ? () => setShowSubscription(false)
-            : undefined
-        }
-      />
+      <>
+        <SubscriptionScreen
+          firebaseUser={firebaseUser}
+          trialExpired={!TrialService.isTrialActive()}
+          isSubscribed={isSubscribed}
+          paymentRequested={paymentRequested}
+          initialPhone={doctorPhone}
+          onLogoTap={handleSecretLogoTap}
+          onPaymentRequested={() => {
+            syncAccountState();
+          }}
+          onContinueOffline={() => {
+            syncAccountState();
+            setShowSubscription(false);
+          }}
+          onBack={
+            TrialService.isTrialActive() || offlineLimited
+              ? () => setShowSubscription(false)
+              : undefined
+          }
+        />
+        <DeveloperPanelModal
+          open={showDeveloperPanel}
+          onClose={() => setShowDeveloperPanel(false)}
+          onUsersUpdated={syncAccountState}
+        />
+      </>
     );
   }
 
@@ -201,7 +291,9 @@ export function App() {
       {/* Header: 48x48 Icon + MediRef AR + مرجع سريري بالعربي on the right */}
       <header className="sticky top-0 z-30 h-20 bg-[#00695C] text-white shadow-sm px-4 md:px-8 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 shrink-0">
-          <MediRefIcon size={48} />
+          <div onClick={handleSecretLogoTap} className="cursor-pointer select-none">
+            <MediRefIcon size={48} />
+          </div>
           <div className="text-right">
             <h1 className="text-xl font-bold tracking-tight text-white leading-tight">
               MediRef AR
@@ -277,11 +369,22 @@ export function App() {
               )}
               <p className="font-mono tabular-nums text-slate-500 mt-0.5">
                 {isSubscribed
-                  ? 'حساب مفعل'
+                  ? `حساب مفعل · باقي ${daysLeft} يوم`
                   : offlineLocked
                   ? 'الوضع الأوفلاين المجاني'
                   : `تجربة مجانية · باقي ${daysLeft} يوم`}
               </p>
+              {!isSubscribed && (
+                <button
+                  type="button"
+                  onClick={() => setShowSubscription(true)}
+                  className="mt-1.5 text-[11px] font-bold text-[#00695C] hover:underline"
+                >
+                  {paymentRequested
+                    ? 'طلب التفعيل قيد المراجعة'
+                    : 'تفعيل الاشتراك السنوي'}
+                </button>
+              )}
             </div>
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
               <span className="text-[11px] text-[#00695C] font-semibold">
@@ -309,7 +412,9 @@ export function App() {
             <div className="relative w-72 max-w-[80vw] bg-white h-full border-l border-slate-200 flex flex-col z-10">
               <div className="h-20 px-4 bg-[#00695C] text-white flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <MediRefIcon size={40} />
+                  <div onClick={handleSecretLogoTap} className="cursor-pointer select-none">
+                    <MediRefIcon size={40} />
+                  </div>
                   <span className="text-lg font-bold">MediRef AR</span>
                 </div>
                 <button
@@ -367,7 +472,7 @@ export function App() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono tabular-nums text-slate-500">
                     {isSubscribed
-                      ? 'حساب مفعل'
+                      ? `حساب مفعل · باقي ${daysLeft} يوم`
                       : offlineLocked
                       ? 'الوضع الأوفلاين المجاني'
                       : `تجربة مجانية · باقي ${daysLeft} يوم`}
@@ -384,6 +489,20 @@ export function App() {
                     <span>خروج</span>
                   </button>
                 </div>
+                {!isSubscribed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setShowSubscription(true);
+                    }}
+                    className="text-[11px] font-bold text-[#00695C] hover:underline"
+                  >
+                    {paymentRequested
+                      ? 'طلب التفعيل قيد المراجعة'
+                      : 'تفعيل الاشتراك السنوي'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -425,6 +544,12 @@ export function App() {
           )}
         </main>
       </div>
+
+      <DeveloperPanelModal
+        open={showDeveloperPanel}
+        onClose={() => setShowDeveloperPanel(false)}
+        onUsersUpdated={syncAccountState}
+      />
     </div>
   );
 }

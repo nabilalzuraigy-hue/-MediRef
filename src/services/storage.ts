@@ -4,6 +4,7 @@ import type {
   LabOverride,
   Patient,
   PatientVisit,
+  UserSubscriptionRecord,
 } from '../types/medical';
 import { ApprovedSources } from './validator';
 import { FirestoreWeeklyUpdatesService } from './firestoreSync';
@@ -13,8 +14,11 @@ const KEYS = {
   registered: 'mediref_registered',
   doctorName: 'mediref_doctor_name',
   doctorEmail: 'mediref_doctor_email',
+  doctorPhone: 'mediref_doctor_phone',
   trialStart: 'mediref_trial_start',
   isSubscribed: 'mediref_subscribed',
+  paidUntil: 'mediref_paid_until',
+  paymentRequested: 'mediref_payment_requested',
   offlineLimited: 'mediref_offline_limited',
   guideSeen: 'mediref_guide_seen',
   patients: 'mediref_patients_v1',
@@ -47,6 +51,18 @@ export const TrialService = {
     return localStorage.getItem(KEYS.doctorEmail) || '';
   },
 
+  getDoctorPhone(): string {
+    return localStorage.getItem(KEYS.doctorPhone) || '';
+  },
+
+  isPaymentRequested(): boolean {
+    return localStorage.getItem(KEYS.paymentRequested) === 'true';
+  },
+
+  getPaidUntilIso(): string | null {
+    return localStorage.getItem(KEYS.paidUntil) || null;
+  },
+
   ensureTrialStarted(name: string, email: string): void {
     const cleanName = name.trim() || 'دكتور';
     const cleanEmail = email.trim();
@@ -62,8 +78,48 @@ export const TrialService = {
     }
   },
 
+  syncFromFirestoreUser(record: UserSubscriptionRecord): void {
+    localStorage.setItem(KEYS.registered, 'true');
+    if (record.name) {
+      localStorage.setItem(KEYS.doctorName, record.name);
+    }
+    if (record.email) {
+      localStorage.setItem(KEYS.doctorEmail, record.email);
+    }
+    localStorage.setItem(KEYS.doctorPhone, record.phone || '');
+    if (record.trialStartedAtIso) {
+      localStorage.setItem(KEYS.trialStart, record.trialStartedAtIso);
+    }
+    localStorage.setItem(KEYS.isSubscribed, record.isPaid ? 'true' : 'false');
+    if (record.paidUntilIso) {
+      localStorage.setItem(KEYS.paidUntil, record.paidUntilIso);
+    } else {
+      localStorage.removeItem(KEYS.paidUntil);
+    }
+    localStorage.setItem(
+      KEYS.paymentRequested,
+      record.paymentRequested ? 'true' : 'false'
+    );
+    const activePaid =
+      record.isPaid &&
+      (!record.paidUntilIso || Date.parse(record.paidUntilIso) > Date.now());
+    if (activePaid) {
+      localStorage.setItem(KEYS.offlineLimited, 'false');
+    }
+  },
+
+  markPaymentRequested(phone: string): void {
+    localStorage.setItem(KEYS.doctorPhone, phone.trim());
+    localStorage.setItem(KEYS.paymentRequested, 'true');
+  },
+
   daysLeft(): number {
-    if (this.isSubscribed()) return 365;
+    if (this.isSubscribed()) {
+      const paidUntil = this.getPaidUntilIso();
+      if (!paidUntil) return 365;
+      const ms = Date.parse(paidUntil) - Date.now();
+      return Math.max(0, Math.ceil(ms / (1000 * 60 * 60 * 24)));
+    }
     const raw = localStorage.getItem(KEYS.trialStart);
     if (!raw) return TRIAL_DAYS;
     const used = Math.floor(
@@ -77,7 +133,13 @@ export const TrialService = {
   },
 
   isSubscribed(): boolean {
-    return localStorage.getItem(KEYS.isSubscribed) === 'true';
+    if (localStorage.getItem(KEYS.isSubscribed) !== 'true') {
+      return false;
+    }
+    const paidUntil = this.getPaidUntilIso();
+    if (!paidUntil) return true;
+    const parsed = Date.parse(paidUntil);
+    return !Number.isNaN(parsed) && parsed > Date.now();
   },
 
   isOfflineLimited(): boolean {
@@ -86,11 +148,6 @@ export const TrialService = {
 
   continueOfflineLimited(): void {
     localStorage.setItem(KEYS.offlineLimited, 'true');
-  },
-
-  activateSubscription(): void {
-    localStorage.setItem(KEYS.isSubscribed, 'true');
-    localStorage.setItem(KEYS.offlineLimited, 'false');
   },
 };
 
