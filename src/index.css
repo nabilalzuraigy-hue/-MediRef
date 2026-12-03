@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+  }
+}
+
+@keyframes ecgSweep {
+  0% {
+    stroke-dashoffset: 160;
+    opacity: 0.9;
+  }
+  70% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -160;
+    opacity: 0.9;
+  }
+}
+
+.ecg-animate-path {
+  stroke-dasharray: 90 70;
+  stroke-dashoffset: 160;
+  animation: ecgSweep 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ecg-animate-path {
+    animation: none;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
+}

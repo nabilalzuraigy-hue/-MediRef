@@ -1,0 +1,6 @@
+{
+  "name": "MediRef AR - المكتبة الطبية الحية",
+  "description": "مرجع سريري بالعربي بأمانة علمية: تحاليل، أشعة، 42 دواء معتمد، ملفات مرضى أوفلاين، حاسبات طبية، وتحليل ذكي مرجعي.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
