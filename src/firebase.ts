@@ -70,7 +70,7 @@ if (isFirebaseConfigured) {
   app = initializeApp(firebaseConfig);
   db = initializeFirestore(
     app,
-    { experimentalAutoDetectLongPolling: true },
+    { experimentalForceLongPolling: true },
     firestoreDatabaseId || undefined
   );
 }
@@ -91,22 +91,30 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function testConnection(): Promise<boolean> {
-  if (!db) return false;
+export async function checkFirestoreConnection(): Promise<{
+  connected: boolean;
+  rulesOutdated: boolean;
+}> {
+  if (!db) return { connected: false, rulesOutdated: false };
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return false;
+    return { connected: false, rulesOutdated: false };
   }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
-    return true;
+    return { connected: true, rulesOutdated: false };
   } catch (error) {
-    const msg = error instanceof Error ? error.message : '';
+    const msg = error instanceof Error ? error.message : String(error || '');
     if (
       msg.includes('Missing or insufficient permissions') ||
       msg.includes('permission-denied')
     ) {
-      return true;
+      return { connected: false, rulesOutdated: true };
     }
-    return false;
+    return { connected: false, rulesOutdated: false };
   }
+}
+
+export async function testConnection(): Promise<boolean> {
+  const res = await checkFirestoreConnection();
+  return res.connected;
 }

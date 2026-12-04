@@ -4,7 +4,6 @@ import {
   getDoc,
   getDocs,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -36,6 +35,84 @@ function sanitizeId(raw: string): string {
 
 function clampString(val: string | undefined, max: number): string {
   return (val || '').trim().slice(0, max);
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('Failed to get document because the client is offline')
+  );
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'permission-denied' ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+function formatSyncActionError(error: unknown, fallback: string): string {
+  if (isBrowserOffline() || isOfflineError(error)) {
+    return 'تعذر الاتصال بقاعدة البيانات حالياً. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
+  }
+  if (isPermissionDeniedError(error)) {
+    return 'قواعد Firestore على مشروع mediref-ar تحتاج إلى تحديث لنشر القواعد الجديدة بدون تسجيل دخول Google.';
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('Failed to get document because the client is offline')
+  );
+}
+
+function isPermissionDeniedError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+  return (
+    code === 'permission-denied' ||
+    msg.includes('Missing or insufficient permissions')
+  );
+}
+
+function formatSyncActionError(error: unknown, fallback: string): string {
+  if (isBrowserOffline() || isOfflineError(error)) {
+    return 'تعذر الاتصال بقاعدة البيانات حالياً. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
+  }
+  if (isPermissionDeniedError(error)) {
+    return 'قواعد Firestore على مشروع mediref-ar تحتاج إلى تحديث لنشر القواعد الجديدة بدون تسجيل دخول Google.';
+  }
+  return error instanceof Error ? error.message : fallback;
 }
 
 function readLocalExams(): MedicalExamRecord[] {
@@ -136,7 +213,7 @@ export const FirestoreExamService = {
     allLocal.unshift(localRecord);
     writeLocalExams(allLocal);
 
-    if (!isFirebaseConfigured || !db) {
+    if (!isFirebaseConfigured || !db || isBrowserOffline()) {
       return {
         savedRecord: localRecord,
         syncedToFirestore: false,
@@ -185,24 +262,28 @@ export const FirestoreExamService = {
       );
       return { savedRecord: localRecord, syncedToFirestore: true };
     } catch (error) {
+      if (isOfflineError(error)) {
+        console.warn('Firestore offline during exam save; kept locally:', docPath);
+        return {
+          savedRecord: localRecord,
+          syncedToFirestore: false,
+          syncNote: 'تم حفظ الفحص محلياً على الجهاز (السحابة غير متاحة حالياً).',
+        };
+      }
       handleFirestoreError(error, OperationType.WRITE, docPath);
     }
   },
 
   async fetchExamsFromFirestore(doctorUid: string): Promise<MedicalExamRecord[]> {
     const local = readLocalExams();
-    if (!isFirebaseConfigured || !db || !doctorUid) {
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
       return local;
     }
 
     const uid = sanitizeId(doctorUid);
     const path = 'exams';
     try {
-      const q = query(
-        collection(db, path),
-        where('doctorUid', '==', uid),
-        orderBy('examDate', 'desc')
-      );
+      const q = query(collection(db, path), where('doctorUid', '==', uid));
       const snap = await getDocs(q);
       const remote: MedicalExamRecord[] = [];
       snap.forEach((d) => {
@@ -230,6 +311,7 @@ export const FirestoreExamService = {
         });
       });
 
+      remote.sort((a, b) => b.examDate.localeCompare(a.examDate));
       const merged = [
         ...remote,
         ...local.filter((l) => !remote.some((r) => r.id === l.id)),
@@ -237,7 +319,9 @@ export const FirestoreExamService = {
       writeLocalExams(merged);
       return merged;
     } catch (error) {
-      console.error('Firestore exams list error:', error);
+      if (!isOfflineError(error) && !isPermissionDeniedError(error)) {
+        console.warn('Firestore exams list error:', error);
+      }
       return local;
     }
   },
@@ -248,7 +332,7 @@ export const FirestoreWeeklyUpdatesService = {
     doctorUid: string,
     updates: GuidelineUpdate[]
   ): Promise<number> {
-    if (!isFirebaseConfigured || !db || !doctorUid) {
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
       return 0;
     }
 
@@ -279,6 +363,10 @@ export const FirestoreWeeklyUpdatesService = {
         });
         saved++;
       } catch (error) {
+        if (isOfflineError(error)) {
+          console.warn('Firestore offline during weekly_updates save:', docPath);
+          return saved;
+        }
         handleFirestoreError(error, OperationType.WRITE, docPath);
       }
     }
@@ -288,18 +376,14 @@ export const FirestoreWeeklyUpdatesService = {
   async fetchUpdatesFromFirestore(
     doctorUid: string
   ): Promise<GuidelineUpdate[]> {
-    if (!isFirebaseConfigured || !db || !doctorUid) {
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
       return [];
     }
 
     const uid = sanitizeId(doctorUid);
     const path = 'weekly_updates';
     try {
-      const q = query(
-        collection(db, path),
-        where('createdBy', '==', uid),
-        orderBy('date', 'desc')
-      );
+      const q = query(collection(db, path), where('createdBy', '==', uid));
       const snap = await getDocs(q);
       const list: GuidelineUpdate[] = [];
       snap.forEach((d) => {
@@ -318,9 +402,12 @@ export const FirestoreWeeklyUpdatesService = {
           labName: String(data.labName || ''),
         });
       });
+      list.sort((a, b) => b.date.localeCompare(a.date));
       return list;
     } catch (error) {
-      console.error('Firestore weekly_updates list error:', error);
+      if (!isOfflineError(error) && !isPermissionDeniedError(error)) {
+        console.warn('Firestore weekly_updates list error:', error);
+      }
       return [];
     }
   },
@@ -367,7 +454,9 @@ export const FirestoreUserService = {
     name: string,
     phone: string
   ): Promise<UserSubscriptionRecord | null> {
-    if (!isFirebaseConfigured || !db || !doctorUid) return null;
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
+      return null;
+    }
     const uid = sanitizeId(doctorUid);
     const docPath = `users/${uid}`;
     try {
@@ -408,7 +497,11 @@ export const FirestoreUserService = {
         requestedAtIso: null,
       };
     } catch (error) {
-      console.error('Firestore users sync error:', docPath, error);
+      if (isOfflineError(error) || isPermissionDeniedError(error)) {
+        console.warn('Firestore users sync skipped:', docPath, error);
+      } else {
+        console.warn('Firestore users sync warning:', docPath, error);
+      }
       return null;
     }
   },
@@ -430,7 +523,11 @@ export const FirestoreUserService = {
         }
       },
       (error) => {
-        console.error(`Firestore users snapshot error (users/${uid}):`, error);
+        if (isOfflineError(error) || isPermissionDeniedError(error)) {
+          console.warn(`Firestore users snapshot paused (users/${uid}):`, error);
+        } else {
+          console.warn(`Firestore users snapshot warning (users/${uid}):`, error);
+        }
       }
     );
   },
@@ -442,6 +539,12 @@ export const FirestoreUserService = {
   ): Promise<{ ok: boolean; error?: string }> {
     if (!isFirebaseConfigured || !db) {
       return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
+    }
+    if (isBrowserOffline()) {
+      return {
+        ok: false,
+        error: 'أنت غير متصل بالإنترنت حالياً. يرجى الاتصال لإرسال طلب التفعيل.',
+      };
     }
     const uid = sanitizeId(doctorUid);
     const cleanPhone = clampString(phone, 32);
@@ -471,8 +574,10 @@ export const FirestoreUserService = {
       });
       return { ok: true };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return { ok: false, error: msg };
+      return {
+        ok: false,
+        error: formatSyncActionError(error, 'تعذر إرسال طلب التفعيل.'),
+      };
     }
   },
 
@@ -482,6 +587,12 @@ export const FirestoreUserService = {
   }> {
     if (!isFirebaseConfigured || !db) {
       return { users: [], error: 'إعدادات Firebase غير متوفرة.' };
+    }
+    if (isBrowserOffline()) {
+      return {
+        users: [],
+        error: 'لا يوجد اتصال بالإنترنت حالياً لتحميل قائمة المستخدمين.',
+      };
     }
     try {
       const snap = await getDocs(collection(db, 'users'));
@@ -499,8 +610,10 @@ export const FirestoreUserService = {
       });
       return { users: list };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return { users: [], error: msg };
+      return {
+        users: [],
+        error: formatSyncActionError(error, 'تعذر تحميل قائمة المستخدمين.'),
+      };
     }
   },
 
@@ -518,8 +631,10 @@ export const FirestoreUserService = {
       });
       return { ok: true };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return { ok: false, error: msg };
+      return {
+        ok: false,
+        error: formatSyncActionError(error, 'تعذر تفعيل الاشتراك.'),
+      };
     }
   },
 
@@ -534,8 +649,10 @@ export const FirestoreUserService = {
       });
       return { ok: true };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      return { ok: false, error: msg };
+      return {
+        ok: false,
+        error: formatSyncActionError(error, 'تعذر إيقاف الاشتراك.'),
+      };
     }
   },
 };

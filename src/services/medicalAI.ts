@@ -1,7 +1,42 @@
 import type { ExamItem, GuidelineUpdate } from '../types/medical';
 
-const PENDING_GEMINI_KEY_MESSAGE =
-  'تم إلغاء Firebase AI Logic بنجاح. هذه الميزة ستُفعل فور ربط مفتاح Gemini الخاص بك في الخطوة القادمة.';
+interface AnalyzeCaseApiResponse {
+  text?: string;
+  criticalFlag?: boolean;
+  criticalAlert?: string;
+  thinkingLevelUsed?: 'MEDIUM' | 'HIGH';
+  needsDeepReview?: boolean;
+  error?: string;
+}
+
+interface AnalyzeExamApiResponse {
+  criticalFlag?: boolean;
+  criticalAlert?: string;
+  items?: ExamItem[];
+  summaryText?: string;
+  thinkingLevelUsed?: 'MEDIUM' | 'HIGH';
+  filesCount?: number;
+  needsDeepReview?: boolean;
+  error?: string;
+}
+
+interface WeeklyUpdatesApiResponse {
+  updates?: GuidelineUpdate[];
+  error?: string;
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok && !data.error) {
+    return { error: `تعذر الاتصال بالخادم (${res.status})` } as T;
+  }
+  return data;
+}
 
 export const GeminiMedicalService = {
   async analyzeCase(params: {
@@ -24,9 +59,70 @@ export const GeminiMedicalService = {
       };
     }
 
-    return {
-      error: PENDING_GEMINI_KEY_MESSAGE,
-    };
+    try {
+      params.onStatus?.(
+        'جاري تحليل الحالة عبر Gemini بمستوى التفكير المتوازن (Medium)...',
+        'MEDIUM'
+      );
+
+      const first = await postJson<AnalyzeCaseApiResponse>(
+        '/api/ai/analyze-case',
+        {
+          age: params.age,
+          sex: params.sex,
+          symptoms: params.symptoms,
+          labs: params.labs,
+          bp: params.bp,
+          deepAudit: false,
+        }
+      );
+
+      if (first.error) {
+        return { error: first.error };
+      }
+
+      if (first.needsDeepReview) {
+        params.onStatus?.(
+          '⚠️ تم رصد مؤشرات حرجة وخطيرة — الفحص معقد وسيأخذ وقتاً أطول لإجراء التحليل المعمّق (High)...',
+          'HIGH'
+        );
+
+        const second = await postJson<AnalyzeCaseApiResponse>(
+          '/api/ai/analyze-case',
+          {
+            age: params.age,
+            sex: params.sex,
+            symptoms: params.symptoms,
+            labs: params.labs,
+            bp: params.bp,
+            deepAudit: true,
+            preliminaryAlert: first.criticalAlert || '',
+          }
+        );
+
+        if (!second.error && second.text) {
+          return {
+            text: second.text,
+            criticalFlag: Boolean(second.criticalFlag),
+            criticalAlert: second.criticalAlert || first.criticalAlert || '',
+            thinkingLevelUsed: 'HIGH',
+          };
+        }
+      }
+
+      return {
+        text: first.text || 'لا يوجد رد - راجع الطبيب',
+        criticalFlag: Boolean(first.criticalFlag),
+        criticalAlert: first.criticalAlert || '',
+        thinkingLevelUsed: first.thinkingLevelUsed || 'MEDIUM',
+      };
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'تعذر الاتصال بخدمة التحليل';
+      return {
+        error: `خطأ من خدمة الذكاء: ${msg} - لا تعتمد على نتيجة غير مكتملة`,
+      };
+    }
   },
 
   async analyzeMedicalExamBatch(params: {
@@ -54,18 +150,82 @@ export const GeminiMedicalService = {
       };
     }
 
-    return {
-      error: `${PENDING_GEMINI_KEY_MESSAGE} (تم ضغط ${params.images.length} صورة وحفظها محلياً في ذاكرة الهاتف بنجاح).`,
-    };
+    try {
+      params.onStatus?.(
+        'جاري قراءة الفحص عبر Gemini بمستوى التفكير المتوازن (Medium)...',
+        'MEDIUM'
+      );
+
+      const first = await postJson<AnalyzeExamApiResponse>(
+        '/api/ai/analyze-exam',
+        {
+          images: params.images,
+          imageType: params.imageType,
+          deepAudit: false,
+        }
+      );
+
+      if (first.error) {
+        return { error: first.error };
+      }
+
+      let finalRes = first;
+      if (first.needsDeepReview) {
+        params.onStatus?.(
+          '⚠️ توجد قيم حرجة وخطيرة — الفحص معقد وسيأخذ وقتاً أطول لإجراء التحليل العميق (High)...',
+          'HIGH'
+        );
+
+        const second = await postJson<AnalyzeExamApiResponse>(
+          '/api/ai/analyze-exam',
+          {
+            images: params.images,
+            imageType: params.imageType,
+            deepAudit: true,
+            preliminaryAlert: first.criticalAlert || '',
+          }
+        );
+
+        if (!second.error && second.summaryText) {
+          finalRes = second;
+        }
+      }
+
+      return {
+        data: {
+          criticalFlag: Boolean(finalRes.criticalFlag),
+          criticalAlert: finalRes.criticalAlert || '',
+          items: Array.isArray(finalRes.items) ? finalRes.items : [],
+          summaryText: finalRes.summaryText || 'قراءة مرجعية مكتملة.',
+          thinkingLevelUsed:
+            finalRes.thinkingLevelUsed === 'HIGH' ? 'HIGH' : 'MEDIUM',
+          filesCount: finalRes.filesCount || params.images.length,
+        },
+      };
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'تعذر تحليل الفحص عبر الخادم';
+      return { error: `خطأ: ${msg}` };
+    }
   },
 
   async fetchWeeklyUpdates(): Promise<{
     updates: GuidelineUpdate[];
     error?: string;
   }> {
-    return {
-      updates: [],
-      error: PENDING_GEMINI_KEY_MESSAGE,
-    };
+    try {
+      const res = await postJson<WeeklyUpdatesApiResponse>(
+        '/api/ai/weekly-updates',
+        {}
+      );
+      if (res.error) {
+        return { updates: [], error: res.error };
+      }
+      return { updates: Array.isArray(res.updates) ? res.updates : [] };
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'تعذر جلب التحديثات الأسبوعية';
+      return { updates: [], error: `خطأ: ${msg}` };
+    }
   },
 };

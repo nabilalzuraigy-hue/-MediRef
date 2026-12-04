@@ -27,6 +27,8 @@ import { PatientsScreen } from './components/PatientsScreen';
 import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
+import { checkFirestoreConnection } from './firebase';
+import { checkFirestoreConnection } from './firebase';
 import { FirestoreUserService } from './services/firestoreSync';
 import { GuidelineUpdateService, TrialService } from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';
@@ -122,6 +124,7 @@ export function App() {
 
   useEffect(() => {
     const timer = setTimeout(() => setShowSplash(false), 1100);
+    void checkFirestoreConnection();
     return () => clearTimeout(timer);
   }, []);
 
@@ -143,19 +146,32 @@ export function App() {
       !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
     );
 
-    void FirestoreUserService.ensureUserProfile(
-      uid,
-      currentName,
-      currentPhone
-    ).then((record) => {
-      if (record) {
-        TrialService.syncFromFirestoreUser(record);
-        syncAccountState();
-        setShowSubscription(
-          !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
-        );
-      }
-    });
+    const syncUser = () => {
+      void FirestoreUserService.ensureUserProfile(
+        uid,
+        currentName,
+        currentPhone
+      ).then((record) => {
+        if (record) {
+          TrialService.syncFromFirestoreUser(record);
+          syncAccountState();
+          setShowSubscription(
+            !TrialService.isTrialActive() && !TrialService.isOfflineLimited()
+          );
+        }
+      });
+    };
+
+    syncUser();
+
+    const handleOnline = () => {
+      void checkFirestoreConnection().then((res) => {
+        if (res.connected) {
+          syncUser();
+        }
+      });
+    };
+    window.addEventListener('online', handleOnline);
 
     const unsubUserDoc = FirestoreUserService.subscribeUserProfile(
       uid,
@@ -178,6 +194,7 @@ export function App() {
     });
 
     return () => {
+      window.removeEventListener('online', handleOnline);
       unsubUserDoc();
     };
   }, [isRegistered]);
@@ -385,10 +402,7 @@ export function App() {
                 </button>
               )}
             </div>
-            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
-              <span className="text-[11px] text-[#00695C] font-semibold">
-                Firestore متصل ✓
-              </span>
+            <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-100">
               <button
                 type="button"
                 onClick={handleSignOut}
