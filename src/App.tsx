@@ -28,7 +28,6 @@ import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
 import { checkFirestoreConnection } from './firebase';
-import { checkFirestoreConnection } from './firebase';
 import { FirestoreUserService } from './services/firestoreSync';
 import { GuidelineUpdateService, TrialService } from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';

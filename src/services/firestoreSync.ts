@@ -76,45 +76,6 @@ function formatSyncActionError(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-function isBrowserOffline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === false;
-}
-
-function isOfflineError(error: unknown): boolean {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
-  const msg = error instanceof Error ? error.message : String(error || '');
-  return (
-    code === 'unavailable' ||
-    msg.includes('the client is offline') ||
-    msg.includes('Failed to get document because the client is offline')
-  );
-}
-
-function isPermissionDeniedError(error: unknown): boolean {
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
-  const msg = error instanceof Error ? error.message : String(error || '');
-  return (
-    code === 'permission-denied' ||
-    msg.includes('Missing or insufficient permissions')
-  );
-}
-
-function formatSyncActionError(error: unknown, fallback: string): string {
-  if (isBrowserOffline() || isOfflineError(error)) {
-    return 'تعذر الاتصال بقاعدة البيانات حالياً. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
-  }
-  if (isPermissionDeniedError(error)) {
-    return 'قواعد Firestore على مشروع mediref-ar تحتاج إلى تحديث لنشر القواعد الجديدة بدون تسجيل دخول Google.';
-  }
-  return error instanceof Error ? error.message : fallback;
-}
-
 function readLocalExams(): MedicalExamRecord[] {
   try {
     const raw = localStorage.getItem(LOCAL_EXAMS_KEY);
