@@ -115,7 +115,7 @@ export const FullLabLibrary: {
       {
         name: 'ALT - SGPT',
         male: '7 - 55',
-        female: '7 - 55',
+        female: '7 - 45',
         unit: 'U/L',
         source: 'Mayo 2024',
         lastUpdated: '2025-12-01',
@@ -123,7 +123,7 @@ export const FullLabLibrary: {
       {
         name: 'AST - SGOT',
         male: '8 - 48',
-        female: '8 - 48',
+        female: '8 - 43',
         unit: 'U/L',
         source: 'Mayo 2024',
         lastUpdated: '2025-12-01',
@@ -167,7 +167,7 @@ export const FullLabLibrary: {
         name: 'eGFR',
         male: '>=90 طبيعي - 60-89 خفيف - 30-59 متوسط - <30 شديد',
         female: '>=90',
-        unit: 'mL/min/1.73',
+        unit: 'mL/min/1.73 m²',
         source: 'KDIGO 2024',
         lastUpdated: '2025-12-01',
       },
@@ -279,8 +279,8 @@ export const FullLabLibrary: {
       },
       {
         name: 'DEXA - T-Score',
-        male: '>-1 طبيعي - -1 إلى -2.5 نقص - <-2.5 هشاشة',
-        female: '>-1',
+        male: '>=-1.0 طبيعي - (-1.1 إلى -2.4) نقص - <=-2.5 هشاشة',
+        female: '>=-1.0',
         unit: 'T-Score',
         source: 'WHO',
         lastUpdated: '2025-11-01',
@@ -288,7 +288,7 @@ export const FullLabLibrary: {
       },
       {
         name: 'Anti-CCP',
-        male: '<20 سلبي - >20 إيجابي',
+        male: '<20 سلبي - >=20 إيجابي',
         female: '<20',
         unit: 'U/mL',
         source: 'Mayo 2024',
@@ -328,7 +328,7 @@ export const FullLabLibrary: {
     'العلامات الحيوية - AHA 2026': [
       {
         name: 'Blood Pressure - ضغط',
-        male: '<120/80 طبيعي - 130/80 مرتفع - >=140/90 مرحلة 2',
+        male: '<120/80 طبيعي - 120-129/<80 مرتفع - 130/80 مرحلة 1 - >=140/90 مرحلة 2',
         female: '<120/80',
         unit: 'mmHg',
         source: '2025 AHA/ACC',
@@ -353,7 +353,7 @@ export const FullLabLibrary: {
       },
       {
         name: 'BMI',
-        male: '18.5-24.9 طبيعي - 25-29.9 زيادة - >=30 سمنة',
+        male: '<18.5 نقص وزن - 18.5-24.9 طبيعي - 25-29.9 زيادة - >=30 سمنة',
         female: '18.5 - 24.9',
         unit: 'kg/m2',
         source: 'WHO + AHA CKM 2026',
@@ -364,7 +364,7 @@ export const FullLabLibrary: {
 
   imaging: {
     'X-Ray صدر': 'طبيعي: رئتين واضحتين. غير طبيعي: التهاب، سوائل، كسر - ACR 2024 - مرجعي فقط',
-    'DEXA - هشاشة': 'طبيعي: >-1. نقص: -1 إلى -2.5. هشاشة: <-2.5 - WHO - مرجعي فقط',
+    'DEXA - هشاشة': 'طبيعي: >=-1.0. نقص: بين -1.0 و -2.5. هشاشة: <=-2.5 - WHO - مرجعي فقط',
     'MRI - ركبة / عمود': 'طبيعي: لا تمزق. غير طبيعي: تمزق غضروف، انزلاق - ACR 2024 - مرجعي فقط',
     'CT - رأس': 'طبيعي: لا نزيف. طوارئ: نزيف، جلطة - ACR 2024 - التقرير الرسمي للطبيب المختص فقط',
     'بانوراما أسنان': 'طبيعي: لا تسوس عميق، لا خراج. غير طبيعي: تسوس، خراج، ضرس عقل مدفون - ADA 2024 - مرجعي فقط',
@@ -375,21 +375,27 @@ export const FullLabLibrary: {
 
   getBloodPressureCategory(sys: number, dia: number): string {
     if (sys <= 0 || dia <= 0) return 'أدخل قيم الضغط الانقباضي والانبساطي';
-    if (sys < 120 && dia < 80) return 'طبيعي - 2025 AHA/ACC';
-    if (sys >= 120 && sys <= 129 && dia < 80) return 'مرتفع - Elevated';
-    if ((sys >= 130 && sys <= 139) || (dia >= 80 && dia <= 89)) {
-      return 'مرحلة 1 - 130/80 يعتبر مرتفع';
+    if (sys > 180 || dia > 120) {
+      return 'ارتفاع حاد شديد (>180/120) - تقييم طوارئ فوري';
     }
-    if (sys >= 140 || dia >= 90) return 'مرحلة 2 - >=140/90';
+    if (sys >= 140 || dia >= 90) return 'مرحلة 2 - >=140/90 (2025 AHA/ACC)';
+    if (sys >= 130 || dia >= 80) {
+      return 'مرحلة 1 - 130-139 أو 80-89 (2025 AHA/ACC)';
+    }
+    if (sys >= 120 && sys <= 129 && dia < 80) return 'مرتفع - Elevated (120-129/<80)';
+    if (sys < 120 && dia < 80) return 'طبيعي - <120/80 (2025 AHA/ACC)';
     return 'غير محدد - راجع الطبيب';
   },
 
   getDiabetesStatus(hba1c: number, fasting: number): string {
     if (hba1c <= 0 && fasting <= 0) return 'أدخل HbA1c أو السكر الصائم';
+    if (fasting > 0 && fasting < 70) {
+      return 'انخفاض سكر الدم (<70 mg/dL) - راجع الطبيب أو الطوارئ فوراً عند وجود أعراض';
+    }
     if (hba1c >= 6.5 || fasting >= 126) {
       return 'احتمال سكري - ADA 2026 - راجع الطبيب للتأكيد، لا تشخص من رقم واحد';
     }
-    if ((hba1c >= 5.7 && hba1c <= 6.4) || (fasting >= 100 && fasting <= 125)) {
+    if ((hba1c >= 5.7 && hba1c < 6.5) || (fasting >= 100 && fasting < 126)) {
       return 'ما قبل سكري - ADA 2026';
     }
     return 'طبيعي - ADA 2026';

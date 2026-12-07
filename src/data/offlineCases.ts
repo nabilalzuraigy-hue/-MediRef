@@ -1351,7 +1351,7 @@ export const OFFLINE_SIM_CASES: OfflineSimCase[] = [
       rft_lft: 'Creatinine 2.4 mg/dL · BUN 64 mg/dL.',
       urinalysis: 'Glucose ++++ · Ketones trace/negative.',
       troponin: 'سلبي.',
-      glucose_electrolytes: 'Glucose 860 mg/dL · Na+ 144 (المصحح أعلى) · Osmolality = 348 mOsm/kg.',
+      glucose_electrolytes: 'Glucose 860 mg/dL · Na+ 144 (المصحح أعلى) · Osmolality فعّالة = 336 mOsm/kg.',
       ultrasound: 'طبيعي.',
     },
     diagnosisOptions: [
