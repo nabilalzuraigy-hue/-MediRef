@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -998,7 +999,7 @@ export const FirestoreUserService = {
       };
     }
     try {
-      const snap = await getDocs(collection(db, 'users'));
+      const snap = await getDocs(query(collection(db, 'users'), limit(500)));
       const list: UserSubscriptionRecord[] = [];
       snap.forEach((d) => {
         list.push(mapUserDoc(d.id, d.data() as Record<string, unknown>));

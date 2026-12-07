@@ -102,7 +102,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="flex items-center gap-2.5 text-[#00695C]">
             <ShieldCheck className="w-5 h-5 shrink-0" />
             <span className="text-sm font-bold">
-              مرجعي تعليمي فقط - ليس تشخيصا نهائيا - القرار للطبيب
+              مرجع تعليمي فقط - ليس تشخيصا نهائيا - القرار للطبيب
             </span>
           </div>
           <button
@@ -144,7 +144,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             تنبيه طوارئ فوري — إذا ظهرت علامة خطر توجه للطوارئ فورا
           </p>
           <p className="text-sm text-red-800 leading-relaxed">
-            ⛔ إذا عندك: ألم صدر + تعرق + ضيق نفس / SpO2 أقل من 90 / نزيف / تشنج / حرارة أكثر من 39 مع طفل — توجه للطوارئ فورا، لا تنتظر التطبيق.
+            ⛔ إذا عندك: ألم صدر + تعرق + ضيق نفس / SpO2 أقل من 90 / نزيف / تشنج / حرارة أكثر من 39 مع طفح — توجه للطوارئ فورا، لا تنتظر التطبيق.
           </p>
         </div>
       </div>

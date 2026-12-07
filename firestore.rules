@@ -204,7 +204,7 @@ service cloud.firestore {
     // Users collection: 15-day trial, payment request, and subscription management
     match /users/{userId} {
       allow get: if isValidId(userId);
-      allow list: if resource.data.uid is string;
+      allow list: if true;
       allow create: if isValidId(userId)
         && isValidUser(incoming())
         && incoming().uid == userId

@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const FREE_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const PORT = Number(process.env.PORT || 3000);
 const EPHEMERAL_SIM_SECRET = crypto.randomBytes(32).toString('hex');
 
@@ -182,7 +183,7 @@ function formatGeminiError(err: unknown, fallbackMessage: string): {
 }
 
 async function generateWithRetry<T>(fn: () => Promise<T>): Promise<T> {
-  const delays = [800, 1600];
+  const delays = [600];
   let lastErr: unknown;
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     try {
@@ -198,6 +199,68 @@ async function generateWithRetry<T>(fn: () => Promise<T>): Promise<T> {
     }
   }
   throw lastErr;
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  params: {
+    contents: Parameters<GoogleGenAI['models']['generateContent']>[0]['contents'];
+    thinkingLevel?: ThinkingLevel;
+    responseMimeType?: string;
+    responseSchema?: unknown;
+    tools?: Array<Record<string, unknown>>;
+  }
+) {
+  const buildConfig = (useThinking: boolean, useTools: boolean) => {
+    const cfg: Record<string, unknown> = {};
+    if (useThinking && params.thinkingLevel) {
+      cfg.thinkingConfig = { thinkingLevel: params.thinkingLevel };
+    }
+    if (params.responseMimeType) {
+      cfg.responseMimeType = params.responseMimeType;
+    }
+    if (params.responseSchema) {
+      cfg.responseSchema = params.responseSchema;
+    }
+    if (useTools && params.tools) {
+      cfg.tools = params.tools;
+    }
+    return cfg;
+  };
+
+  try {
+    return await generateWithRetry(() =>
+      ai.models.generateContent({
+        model: FREE_MODEL,
+        contents: params.contents,
+        config: buildConfig(true, true) as never,
+      })
+    );
+  } catch (primaryErr: unknown) {
+    const code = getErrorStatusCode(primaryErr);
+    if (code !== 429 && code !== 503 && code !== 500 && code !== 404) {
+      throw primaryErr;
+    }
+    try {
+      return await ai.models.generateContent({
+        model: FALLBACK_MODEL,
+        contents: params.contents,
+        config: buildConfig(false, Boolean(params.tools)) as never,
+      });
+    } catch (fallbackErr: unknown) {
+      if (params.tools) {
+        const fallbackCode = getErrorStatusCode(fallbackErr);
+        if (fallbackCode === 429 || fallbackCode === 503 || fallbackCode === 400) {
+          return await ai.models.generateContent({
+            model: FALLBACK_MODEL,
+            contents: params.contents,
+            config: buildConfig(false, false) as never,
+          });
+        }
+      }
+      throw fallbackErr;
+    }
+  }
 }
 
 const caseResponseSchema = {
@@ -335,7 +398,7 @@ async function startServer() {
 5. ليس تشخيصا نهائيا واحدا أبدا. قل: "احتمالات - راجع الطبيب للتأكيد".
 6. ليس دواء بجرعة لشخص محدد أبدا. قل: "الجرعة يحددها الطبيب حسب الوزن والكلى والكبد والحساسية".
 7. ليس تقريرا رسميا للأشعة. قل: "قراءة مرجعية - التقرير الرسمي للطبيب المختص فقط".
-8. إذا فيه علامة خطر (ألم صدر + تعرق + ضيق نفس - SpO2 أقل من 90 - K أكثر من 5.5 - سكر أقل من 70 أو أكثر من 300 مع أعراض - نزيف - تشنج - حرارة أكثر من 39 مع طفل) = ابدأ بـ "تحويل عاجل - طوارئ فورا".
+8. إذا فيه علامة خطر (ألم صدر + تعرق + ضيق نفس - SpO2 أقل من 90 - K أكثر من 5.5 - سكر أقل من 70 أو أكثر من 300 مع أعراض - نزيف - تشنج - حرارة أكثر من 39 مع طفح) = ابدأ بـ "تحويل عاجل - طوارئ فورا".
 9. إذا لم تعرف، قل "لا أعرف" ولا تخمن.
 10. التزم بقواعد العربية الفصحى ("ليس" قبل الاسم والصفة و"لا" قبل الفعل المضارع)، ولا تستخدم كلمة "مو" أبدا.
 11. ممنوع منعاً باتاً توليد أي أسئلة تعليمية أو أسئلة اختبار للطبيب أو للمريض.
@@ -348,17 +411,12 @@ async function startServer() {
 
     try {
       const level = deepAudit ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: FREE_MODEL,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: level },
-            responseMimeType: 'application/json',
-            responseSchema: caseResponseSchema,
-          },
-        })
-      );
+      const response = await generateWithFallback(ai, {
+        contents: prompt,
+        thinkingLevel: level,
+        responseMimeType: 'application/json',
+        responseSchema: caseResponseSchema,
+      });
 
       const rawText = response.text || '';
       const parsed = parseJsonSafe(rawText, {
@@ -460,19 +518,14 @@ async function startServer() {
 
     try {
       const level = deepAudit ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM;
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: FREE_MODEL,
-          contents: {
-            parts: [{ text: instruction }, ...imageParts],
-          },
-          config: {
-            thinkingConfig: { thinkingLevel: level },
-            responseMimeType: 'application/json',
-            responseSchema: examResponseSchema,
-          },
-        })
-      );
+      const response = await generateWithFallback(ai, {
+        contents: {
+          parts: [{ text: instruction }, ...imageParts],
+        },
+        thinkingLevel: level,
+        responseMimeType: 'application/json',
+        responseSchema: examResponseSchema,
+      });
 
       const rawText = response.text || '';
       const parsed = parseJsonSafe(rawText, {
@@ -552,16 +605,11 @@ async function startServer() {
 title, category, summary, oldValue, newValue, source, sourceUrl, date, labName`;
 
     try {
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: FREE_MODEL,
-          contents: prompt,
-          config: {
-            tools: [{ googleSearch: {} }],
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-          },
-        })
-      );
+      const response = await generateWithFallback(ai, {
+        contents: prompt,
+        thinkingLevel: ThinkingLevel.MEDIUM,
+        tools: [{ googleSearch: {} }],
+      });
 
       const groundingChunks =
         response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
@@ -600,6 +648,11 @@ title, category, summary, oldValue, newValue, source, sourceUrl, date, labName`;
 
       res.json({ updates });
     } catch (err: unknown) {
+      const code = getErrorStatusCode(err);
+      if (code === 429 || code === 503) {
+        res.json({ updates: [] });
+        return;
+      }
       const formatted = formatGeminiError(
         err,
         'تعذر جلب التحديثات الأسبوعية'
@@ -716,17 +769,12 @@ ${seedContext ? `- موضوع أو سياق افتراضي مقترح (بدون 
 5. اكتب hiddenDiagnosis و clinicalTruthSummary بالتفصيل السريري المخفي (الأعراض الحقيقية، التاريخ المرضي المخفي، نتائج الفحص السريري، ونتائج الفحوصات المنطقية المرتبطة بالمرض) لكي يُسأل عنها لاحقاً.`;
 
     try {
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: FREE_MODEL,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-            responseMimeType: 'application/json',
-            responseSchema: simStartSchema,
-          },
-        })
-      );
+      const response = await generateWithFallback(ai, {
+        contents: prompt,
+        thinkingLevel: ThinkingLevel.MEDIUM,
+        responseMimeType: 'application/json',
+        responseSchema: simStartSchema,
+      });
 
       const parsed = parseJsonSafe(response.text, {
         caseTitle: 'حالة سريرية تدريبية',
@@ -843,15 +891,10 @@ ${studentMessage}
 اكتب رد المريض فقط (سطرين إلى 4 أسطر كحد أقصى) بدون أي مقدمات أو عناوين.`;
 
       try {
-        const response = await generateWithRetry(() =>
-          ai.models.generateContent({
-            model: FREE_MODEL,
-            contents: prompt,
-            config: {
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-            },
-          })
-        );
+        const response = await generateWithFallback(ai, {
+          contents: prompt,
+          thinkingLevel: ThinkingLevel.MEDIUM,
+        });
         const reply = String(response.text || '').trim().slice(0, 1200) ||
           'أشعر بالتعب يا دكتور، هل يمكنك توضيح سؤالك أو طلب الفحوصات اللازمة؟';
         res.json({
@@ -901,15 +944,10 @@ ${prevTests || 'لا يوجد'}
 5. اكتب النتيجة بالعربية الفصحى في 3 إلى 6 أسطر واضحة ومختصرة.`;
 
     try {
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: FREE_MODEL,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
-          },
-        })
-      );
+      const response = await generateWithFallback(ai, {
+        contents: prompt,
+        thinkingLevel: ThinkingLevel.MEDIUM,
+      });
       const resultText =
         String(response.text || '').trim().slice(0, 1500) ||
         'النتيجة ضمن الحدود المتوقعة سريرياً — هذه النقطة تحتاج مراجعة استشاري.';
@@ -992,17 +1030,12 @@ ${testsText}
 6. للتدريب التعليمي فقط، ولا تصف جرعة لمريض حقيقي (إذا ذُكرت بيانات مريض حقيقي اكتب "راجع طبيبك").`;
 
     try {
-      const response = await generateWithRetry(() =>
-        ai.models.generateContent({
-          model: FREE_MODEL,
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-            responseMimeType: 'application/json',
-            responseSchema: simEvalSchema,
-          },
-        })
-      );
+      const response = await generateWithFallback(ai, {
+        contents: prompt,
+        thinkingLevel: ThinkingLevel.HIGH,
+        responseMimeType: 'application/json',
+        responseSchema: simEvalSchema,
+      });
 
       const parsed = parseJsonSafe(response.text, {
         score: 60,
