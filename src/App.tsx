@@ -3,7 +3,6 @@ import {
   BookOpen,
   BrainCircuit,
   Calculator,
-  FileScan,
   FlaskConical,
   Home,
   LogOut,
@@ -19,17 +18,24 @@ import { ContentGuideScreen } from './components/ContentGuideScreen';
 import { SubscriptionScreen } from './components/SubscriptionScreen';
 import { DeveloperPanelModal } from './components/DeveloperPanelModal';
 import { HomeScreen } from './components/HomeScreen';
-import { AnalyzeScreen } from './components/AnalyzeScreen';
+import { ClinicalLabScreen } from './components/ClinicalLabScreen';
 import { LibraryScreen } from './components/LibraryScreen';
 import { DrugsScreen } from './components/DrugsScreen';
-import { ImageUploadScreen } from './components/ImageUploadScreen';
 import { PatientsScreen } from './components/PatientsScreen';
 import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
 import { checkFirestoreConnection } from './firebase';
-import { FirestoreUserService } from './services/firestoreSync';
-import { GuidelineUpdateService, TrialService } from './services/storage';
+import {
+  FirestoreUserService,
+  restoreAllUserCases,
+  syncAllPendingCases,
+} from './services/firestoreSync';
+import {
+  GamificationService,
+  GuidelineUpdateService,
+  TrialService,
+} from './services/storage';
 import type { ActiveTab, GuidelineUpdate } from './types/medical';
 
 const NAV_ITEMS: {
@@ -39,10 +45,9 @@ const NAV_ITEMS: {
   iconColor: string;
 }[] = [
   { id: 'home', label: 'الرئيسية', icon: Home, iconColor: 'text-[#00897B]' },
-  { id: 'analyze', label: 'تحليل حالة', icon: BrainCircuit, iconColor: 'text-teal-600' },
+  { id: 'clinical_lab', label: 'مختبر الحالة السريرية', icon: BrainCircuit, iconColor: 'text-teal-600' },
   { id: 'library', label: 'المكتبة', icon: FlaskConical, iconColor: 'text-sky-600' },
   { id: 'drugs', label: 'الأدوية', icon: Pill, iconColor: 'text-orange-600' },
-  { id: 'imaging', label: 'الأشعة والفحوصات', icon: FileScan, iconColor: 'text-purple-600' },
   { id: 'patients', label: 'مرضاي', icon: Users, iconColor: 'text-emerald-600' },
   { id: 'calculators', label: 'حاسبات', icon: Calculator, iconColor: 'text-indigo-600' },
   { id: 'news', label: 'التحديثات الأسبوعية', icon: Newspaper, iconColor: 'text-amber-600' },
@@ -159,6 +164,21 @@ export function App() {
           );
         }
       });
+      void restoreAllUserCases(uid).then((restored) => {
+        const simPointsSum = restored.simulations.reduce(
+          (sum, s) => sum + (Number(s.pointsEarned) || 50),
+          0
+        );
+        GamificationService.reconcileFromCounts(
+          {
+            analysesCount: restored.analyses.length,
+            examsCount: restored.exams.length,
+            simulationsCount: restored.simulations.length,
+            simPointsSum,
+          },
+          uid
+        );
+      });
     };
 
     syncUser();
@@ -166,6 +186,7 @@ export function App() {
     const handleOnline = () => {
       void checkFirestoreConnection().then((res) => {
         if (res.connected) {
+          void syncAllPendingCases(uid);
           syncUser();
         }
       });
@@ -526,20 +547,14 @@ export function App() {
               onNavigate={handleTabChange}
             />
           )}
-          {activeTab === 'analyze' && (
-            <AnalyzeScreen
+          {activeTab === 'clinical_lab' && (
+            <ClinicalLabScreen
               offlineLocked={offlineLocked}
               onOpenSubscription={() => setShowSubscription(true)}
             />
           )}
           {activeTab === 'library' && <LibraryScreen />}
           {activeTab === 'drugs' && <DrugsScreen />}
-          {activeTab === 'imaging' && (
-            <ImageUploadScreen
-              offlineLocked={offlineLocked}
-              onOpenSubscription={() => setShowSubscription(true)}
-            />
-          )}
           {activeTab === 'patients' && (
             <PatientsScreen offlineLocked={offlineLocked} />
           )}

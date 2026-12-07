@@ -193,7 +193,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
               <div className="bg-teal-50/60 border border-teal-200/80 rounded-2xl p-4 flex items-start gap-3 text-xs text-slate-700 leading-relaxed">
                 <ShieldCheck className="w-5 h-5 text-[#00695C] shrink-0 mt-0.5" />
                 <span>
-                  يُحفظ ملف الاشتراك ونتائج الفحوصات المجهولة الهوية في Firestore، بينما تبقى صور الفحوصات وملفات المرضى في جهازك فقط.
+                  تُحفظ حالاتك ونتائجك المجهولة الهوية في حسابك لاستعادتها عند تغيير الجهاز، بينما تبقى ملفات مرضاك في جهازك فقط.
                 </span>
               </div>
 

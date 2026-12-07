@@ -160,7 +160,7 @@ export const DeveloperPanelModal: React.FC<DeveloperPanelModalProps> = ({
         res.error.includes('Missing or insufficient permissions')
       ) {
         setLoadError(
-          'قواعد Firestore الحالية تمنع قراءة قائمة المستخدمين. يرجى تحديث قواعد Firestore المرفقة في لوحة مشروع mediref-ar ثم الضغط على تحديث القائمة.'
+          'الصلاحيات الحالية تمنع قراءة قائمة المستخدمين. يرجى تحديث قواعد الحسابات ثم الضغط على تحديث القائمة.'
         );
       } else {
         setLoadError(res.error);
@@ -378,7 +378,7 @@ export const DeveloperPanelModal: React.FC<DeveloperPanelModalProps> = ({
             {loadingUsers ? (
               <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-600">
                 <Loader2 className="w-5 h-5 animate-spin text-[#00695C]" />
-                <span>جاري تحميل قائمة المستخدمين من Firestore...</span>
+                <span>جاري تحميل قائمة المستخدمين...</span>
               </div>
             ) : filteredUsers.length === 0 ? (
               <div className="py-10 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-2xl">

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   FlaskConical,
-  BrainCircuit,
+  Stethoscope,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -46,7 +46,6 @@ export const ContentGuideScreen: React.FC<ContentGuideScreenProps> = ({
 
       <main className="flex-1 bg-slate-50/50 flex items-center justify-center p-4 md:p-8">
         <div className="w-full max-w-2xl bg-white border border-slate-200/80 rounded-2xl shadow-sm p-6 md:p-10 space-y-8">
-          {/* Slide Content */}
           {slide === 0 && (
             <div className="flex flex-col items-center text-center space-y-5 py-4">
               <div className="p-3 rounded-3xl bg-teal-50 border border-teal-100 shadow-sm">
@@ -54,57 +53,60 @@ export const ContentGuideScreen: React.FC<ContentGuideScreenProps> = ({
               </div>
               <div className="space-y-2">
                 <h2 className="text-2xl font-bold text-slate-900">
-                  أهلا بك في دليل محتوى MediRef AR
+                  أهلاً بك في دليل المستخدم — MediRef AR
                 </h2>
                 <p className="text-sm md:text-base text-slate-600 max-w-lg leading-relaxed">
-                  مرجع سريري عربي مبني على الأمانة العلمية: لا معلومة بدون مصدر معتمد وسنة وتاريخ مراجعة، والقرار السريري دائما للطبيب.
+                  مرجع سريري عربي تعليمي يعتمد فقط على الأدلة الطبية المعتمدة (AHA و NICE و WHO و ADA و KDIGO و Mayo و GINA و GOLD)، ويساعد الطبيب والطالب على المراجعة السريعة بأمانة علمية.
                 </p>
               </div>
               <div className="bg-teal-50/80 border border-teal-200 rounded-2xl px-4 py-3 text-xs md:text-sm font-semibold text-[#00695C]">
-                مرجعي تعليمي فقط - ليس تشخيصا نهائيا - القرار للطبيب
+                للتدريب التعليمي والمرجعي فقط — ليس تشخيصاً نهائياً والقرار السريري للطبيب
               </div>
             </div>
           )}
 
           {slide === 1 && (
             <div className="flex flex-col items-center text-center space-y-5 py-4">
-              <div className="w-20 h-20 rounded-2xl bg-sky-50 text-sky-700 flex items-center justify-center">
-                <FlaskConical className="w-10 h-10" />
+              <div className="w-20 h-20 rounded-2xl bg-teal-50 text-[#00695C] flex items-center justify-center">
+                <Stethoscope className="w-10 h-10" />
               </div>
               <div className="space-y-2">
                 <h2 className="text-2xl font-bold text-slate-900">
-                  المكتبة والأدوية وملفات المرضى أوفلاين 100%
+                  مختبر الحالة السريرية وتبويب حالاتي
                 </h2>
-                <p className="text-sm md:text-base text-slate-600 max-w-lg leading-relaxed">
-                  تعمل بدون إنترنت بالكامل: 9 أقسام تحاليل، 8 فحوصات أشعة، 42 دواء معتمدا بدون جرعات فردية، حاسبات BMI والضغط والسكر، وملفات المرضى المحفوظة في جهازك فقط.
+                <p className="text-sm md:text-base text-slate-600 max-w-xl leading-relaxed">
+                  مساحة سريرية موحدة تضم: تحليل الحالة المرجعي، وقراءة وترجمة الفحوصات والصور، ومحاكاة المريض الافتراضي عبر 5 مراحل سريرية (في التدريب الحر أو وضع OSCE، أونلاين أو عبر 30 حالة جاهزة بدون إنترنت)، مع تبويب فرعي لحفظ نتائجك في &quot;حالاتي&quot; وتحميل نسخة احتياطية.
                 </p>
               </div>
-              <div className="grid grid-cols-2 gap-3 w-full max-w-md text-xs text-slate-700">
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 font-semibold">
-                  9 أقسام تحاليل + 8 فحوصات
-                </div>
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 font-semibold">
-                  42 دواء معتمدا
-                </div>
+
+              <div className="w-full max-w-lg bg-slate-50 border border-slate-200 rounded-2xl p-4 text-right space-y-2 text-xs md:text-sm text-slate-800">
+                <p className="font-bold text-[#00695C]">
+                  المسموح به في التجربة المجانية:
+                </p>
+                <ul className="space-y-1.5 list-disc list-inside">
+                  <li>تحليل حالة سريرية: مرة واحدة في اليوم.</li>
+                  <li>قراءة وترجمة فحص: مرة واحدة في اليوم (حتى 5 صفحات أو صور في المرة الواحدة).</li>
+                  <li>محاكاة مريض افتراضي: جلسة واحدة في اليوم (حتى 30 رسالة في الجلسة).</li>
+                </ul>
               </div>
             </div>
           )}
 
           {slide === 2 && (
             <div className="flex flex-col items-center text-center space-y-5 py-4">
-              <div className="w-20 h-20 rounded-2xl bg-teal-50 text-[#00695C] flex items-center justify-center">
-                <BrainCircuit className="w-10 h-10" />
+              <div className="w-20 h-20 rounded-2xl bg-sky-50 text-sky-700 flex items-center justify-center">
+                <FlaskConical className="w-10 h-10" />
               </div>
               <div className="space-y-2">
                 <h2 className="text-2xl font-bold text-slate-900">
-                  التحليل الذكي وقراءة الصور والتحديث الأسبوعي
+                  المراجع الطبية وملفات المرضى بدون إنترنت
                 </h2>
                 <p className="text-sm md:text-base text-slate-600 max-w-lg leading-relaxed">
-                  مقارنة الحالات وصور الأشعة والتحاليل مع Mayo و AHA و ADA و KDIGO و WHO و GINA و GOLD و ACR و FDA، مع تحديث أسبوعي تلقائي للمكتبة الأوفلاين.
+                  تعمل بدون اتصال بالإنترنت في أي وقت: المكتبة الطبية، دليل 42 دواء معتمداً، الحاسبات السريرية، وملفات مرضاك الخاصة المحفوظة على جهازك فقط، بالإضافة إلى حزمة 30 حالة تدريبية في المحاكي.
                 </p>
               </div>
               <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 text-xs text-red-900 font-semibold">
-                إذا ظهرت علامة خطر، توجه للطوارئ فورا، لا تنتظر التطبيق.
+                إذا ظهرت علامة خطر على مريض حقيقي، توجه للطوارئ فوراً ولا تعتمد على التطبيق وحده.
               </div>
             </div>
           )}

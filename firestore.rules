@@ -126,6 +126,76 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidCaseAnalysis(data) {
+      return data.keys().hasAll([
+          'doctorUid', 'createdDate', 'age', 'sex', 'bp', 'symptoms',
+          'labs', 'criticalFlag', 'criticalAlert', 'resultText',
+          'thinkingLevelUsed', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'doctorUid', 'createdDate', 'age', 'sex', 'bp', 'symptoms',
+          'labs', 'criticalFlag', 'criticalAlert', 'resultText',
+          'thinkingLevelUsed', 'createdAt'
+        ])
+        && isValidId(data.doctorUid)
+        && data.createdDate is string
+        && data.createdDate.size() == 10
+        && data.createdDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.age is string && data.age.size() <= 20
+        && data.sex is string && data.sex.size() <= 20
+        && data.bp is string && data.bp.size() <= 100
+        && data.symptoms is string && data.symptoms.size() <= 4000
+        && data.labs is string && data.labs.size() <= 4000
+        && data.criticalFlag is bool
+        && data.criticalAlert is string && data.criticalAlert.size() <= 1000
+        && data.resultText is string && data.resultText.size() >= 1 && data.resultText.size() <= 15000
+        && data.thinkingLevelUsed in ['MEDIUM', 'HIGH']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSimulation(data) {
+      return data.keys().hasAll([
+          'doctorUid', 'simDate', 'specialty', 'level', 'format', 'mode',
+          'caseTitle', 'messagesCount', 'orderedTests', 'studentDiagnosis',
+          'studentPlan', 'score', 'strengths', 'redFlags', 'references',
+          'correctDiagnosis', 'recommendedManagement', 'summaryFeedback',
+          'pointsEarned', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'doctorUid', 'simDate', 'specialty', 'level', 'format', 'mode',
+          'caseTitle', 'messagesCount', 'orderedTests', 'studentDiagnosis',
+          'studentPlan', 'score', 'strengths', 'redFlags', 'references',
+          'correctDiagnosis', 'recommendedManagement', 'summaryFeedback',
+          'pointsEarned', 'createdAt'
+        ])
+        && isValidId(data.doctorUid)
+        && data.simDate is string
+        && data.simDate.size() == 10
+        && data.simDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 60
+        && data.level is string && data.level.size() >= 1 && data.level.size() <= 60
+        && data.format is string && data.format.size() >= 1 && data.format.size() <= 40
+        && data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 40
+        && data.caseTitle is string && data.caseTitle.size() >= 1 && data.caseTitle.size() <= 240
+        && data.messagesCount is int && data.messagesCount >= 0 && data.messagesCount <= 30
+        && data.orderedTests is list && data.orderedTests.size() <= 15
+        && (data.orderedTests.size() == 0 || data.orderedTests[0] is map)
+        && data.studentDiagnosis is string && data.studentDiagnosis.size() <= 1000
+        && data.studentPlan is string && data.studentPlan.size() <= 3000
+        && data.score is int && data.score >= 0 && data.score <= 100
+        && data.strengths is list && data.strengths.size() <= 15
+        && (data.strengths.size() == 0 || (data.strengths[0] is string && data.strengths[0].size() <= 500))
+        && data.redFlags is list && data.redFlags.size() <= 15
+        && (data.redFlags.size() == 0 || (data.redFlags[0] is string && data.redFlags[0].size() <= 500))
+        && data.references is list && data.references.size() <= 15
+        && (data.references.size() == 0 || data.references[0] is map)
+        && data.correctDiagnosis is string && data.correctDiagnosis.size() <= 500
+        && data.recommendedManagement is string && data.recommendedManagement.size() <= 3000
+        && data.summaryFeedback is string && data.summaryFeedback.size() <= 3000
+        && data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 500
+        && data.createdAt is timestamp;
+    }
+
     // Connection check endpoint (read-only)
     match /test/connection {
       allow get: if true;
@@ -223,6 +293,28 @@ service cloud.firestore {
           'source', 'sourceUrl', 'date', 'labName'
         ]);
       allow delete: if isValidId(updateId);
+    }
+
+    // Feature 3: Saved clinical case analyses
+    match /case_analyses/{analysisId} {
+      allow get: if isValidId(analysisId);
+      allow list: if resource.data.doctorUid is string;
+      allow create: if isValidId(analysisId)
+        && isValidCaseAnalysis(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(analysisId);
+    }
+
+    // Feature 4: Saved virtual patient simulations
+    match /simulations/{simId} {
+      allow get: if isValidId(simId);
+      allow list: if resource.data.doctorUid is string;
+      allow create: if isValidId(simId)
+        && isValidSimulation(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(simId);
     }
   }
 }

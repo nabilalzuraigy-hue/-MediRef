@@ -1,5 +1,6 @@
 import type {
   ExamItem,
+  GamificationProfile,
   GuidelineUpdate,
   LabOverride,
   Patient,
@@ -7,7 +8,10 @@ import type {
   UserSubscriptionRecord,
 } from '../types/medical';
 import { ApprovedSources } from './validator';
-import { FirestoreWeeklyUpdatesService } from './firestoreSync';
+import {
+  FirestoreWeeklyUpdatesService,
+  getTodayIsoDate,
+} from './firestoreSync';
 import { GeminiMedicalService } from './medicalAI';
 
 const KEYS = {
@@ -27,11 +31,41 @@ const KEYS = {
   labOverrides: 'mediref_lab_overrides_v1',
   unreadUpdates: 'mediref_unread_updates',
   lastUpdateCheck: 'mediref_last_update_check',
+  dailyUsage: 'mediref_daily_usage_v1',
+  gamificationPrefix: 'mediref_gamification_v1_',
 } as const;
 
 export const TRIAL_DAYS = 15;
+export const DAILY_TRIAL_LIMIT_MESSAGE =
+  'التجربة المجانية تسمح بمرة واحدة فقط اليوم، يمكنك المحاولة غدا';
 
-function createSafeDoctorUid(): string {
+function normalizePhoneDigits(phone: string): string {
+  const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
+  const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
+  let out = '';
+  for (const ch of phone) {
+    const aIdx = arabicDigits.indexOf(ch);
+    if (aIdx !== -1) {
+      out += String(aIdx);
+      continue;
+    }
+    const pIdx = persianDigits.indexOf(ch);
+    if (pIdx !== -1) {
+      out += String(pIdx);
+      continue;
+    }
+    if (ch >= '0' && ch <= '9') {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function createSafeDoctorUid(phone = ''): string {
+  const digits = normalizePhoneDigits(phone);
+  if (digits.length >= 6) {
+    return `doc_p_${digits.slice(-15)}`;
+  }
   const rand =
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID().replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)
@@ -57,7 +91,8 @@ export const TrialService = {
     if (existing && /^[a-zA-Z0-9_\-]+$/.test(existing)) {
       return existing;
     }
-    const created = createSafeDoctorUid();
+    const savedPhone = localStorage.getItem(KEYS.doctorPhone) || '';
+    const created = createSafeDoctorUid(savedPhone);
     localStorage.setItem(KEYS.doctorUid, created);
     return created;
   },
@@ -83,9 +118,15 @@ export const TrialService = {
   },
 
   ensureTrialStarted(name: string, phone: string): string {
-    const uid = this.getDoctorUid();
     const cleanName = name.trim() || 'دكتور';
     const cleanPhone = phone.trim();
+    const digits = normalizePhoneDigits(cleanPhone);
+    const uid =
+      digits.length >= 6
+        ? `doc_p_${digits.slice(-15)}`
+        : this.getDoctorUid();
+
+    localStorage.setItem(KEYS.doctorUid, uid);
     localStorage.setItem(KEYS.registered, 'true');
     localStorage.setItem(KEYS.doctorName, cleanName);
     if (cleanPhone) {
@@ -184,6 +225,249 @@ export const TrialService = {
 
   continueOfflineLimited(): void {
     localStorage.setItem(KEYS.offlineLimited, 'true');
+  },
+};
+
+export type TrialFeatureKey = 'case' | 'exam' | 'sim';
+
+interface DailyUsageMap {
+  [key: string]: number;
+}
+
+function readDailyUsageMap(): DailyUsageMap {
+  try {
+    const raw = localStorage.getItem(KEYS.dailyUsage);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as DailyUsageMap)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export const UsageLimitService = {
+  LIMIT_MESSAGE: DAILY_TRIAL_LIMIT_MESSAGE,
+
+  _buildKey(feature: TrialFeatureKey): string {
+    const uid = TrialService.getDoctorUid();
+    const today = getTodayIsoDate();
+    return `${uid}_${today}_${feature}`;
+  },
+
+  _hasSavedToday(feature: TrialFeatureKey): boolean {
+    const uid = TrialService.getDoctorUid();
+    const today = getTodayIsoDate();
+    try {
+      if (feature === 'sim') {
+        const raw = localStorage.getItem('mediref_simulations_v1');
+        if (!raw) return false;
+        const list = JSON.parse(raw) as Array<{ doctorUid?: string; simDate?: string }>;
+        return Array.isArray(list) && list.some((s) => s.doctorUid === uid && s.simDate === today);
+      }
+      if (feature === 'case') {
+        const raw = localStorage.getItem('mediref_case_analyses_v1');
+        if (!raw) return false;
+        const list = JSON.parse(raw) as Array<{ doctorUid?: string; createdDate?: string }>;
+        return Array.isArray(list) && list.some((c) => c.doctorUid === uid && c.createdDate === today);
+      }
+      if (feature === 'exam') {
+        const raw = localStorage.getItem('mediref_local_exams_v1');
+        if (!raw) return false;
+        const list = JSON.parse(raw) as Array<{ examDate?: string }>;
+        return Array.isArray(list) && list.some((e) => e.examDate === today);
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  },
+
+  getUsedToday(feature: TrialFeatureKey): number {
+    const map = readDailyUsageMap();
+    const recorded = Number(map[this._buildKey(feature)] || 0);
+    if (recorded > 0) return recorded;
+    return this._hasSavedToday(feature) ? 1 : 0;
+  },
+
+  canUse(feature: TrialFeatureKey): boolean {
+    if (TrialService.isSubscribed()) return true;
+    return this.getUsedToday(feature) < 1;
+  },
+
+  recordUse(feature: TrialFeatureKey): void {
+    const map = readDailyUsageMap();
+    const key = this._buildKey(feature);
+    map[key] = (Number(map[key]) || 0) + 1;
+    localStorage.setItem(KEYS.dailyUsage, JSON.stringify(map));
+  },
+};
+
+export const SeenOfflineCasesService = {
+  _key(doctorUid?: string): string {
+    const uid = doctorUid || TrialService.getDoctorUid();
+    return `mediref_seen_offline_cases_v1_${uid}`;
+  },
+
+  getSeenIds(doctorUid?: string): string[] {
+    try {
+      const raw = localStorage.getItem(this._key(doctorUid));
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  markSeen(caseId: string, doctorUid?: string): void {
+    const existing = this.getSeenIds(doctorUid).filter((id) => id !== caseId);
+    existing.push(caseId);
+    localStorage.setItem(this._key(doctorUid), JSON.stringify(existing.slice(-60)));
+  },
+
+  resetExceptLast(lastCaseId: string, doctorUid?: string): void {
+    localStorage.setItem(this._key(doctorUid), JSON.stringify([lastCaseId]));
+  },
+};
+
+function computeLevelInfo(points: number): {
+  levelTitle: string;
+  nextLevelPoints: number;
+} {
+  if (points >= 1000) {
+    return { levelTitle: 'استشاري محاكاة', nextLevelPoints: 1500 };
+  }
+  if (points >= 600) {
+    return { levelTitle: 'مقيم أول', nextLevelPoints: 1000 };
+  }
+  if (points >= 300) {
+    return { levelTitle: 'طبيب امتياز متميز', nextLevelPoints: 600 };
+  }
+  if (points >= 100) {
+    return { levelTitle: 'طالب متمرس', nextLevelPoints: 300 };
+  }
+  return { levelTitle: 'متدرب سريري', nextLevelPoints: 100 };
+}
+
+export const GamificationService = {
+  _storageKey(doctorUid?: string): string {
+    const uid = doctorUid || TrialService.getDoctorUid();
+    return `${KEYS.gamificationPrefix}${uid}`;
+  },
+
+  getProfile(doctorUid?: string): GamificationProfile {
+    try {
+      const raw = localStorage.getItem(this._storageKey(doctorUid));
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GamificationProfile>;
+        const points = Math.max(0, Number(parsed.points || 0));
+        const lvl = computeLevelInfo(points);
+        return {
+          points,
+          completedSimulations: Math.max(
+            0,
+            Number(parsed.completedSimulations || 0)
+          ),
+          completedAnalyses: Math.max(
+            0,
+            Number(parsed.completedAnalyses || 0)
+          ),
+          completedExams: Math.max(0, Number(parsed.completedExams || 0)),
+          ...lvl,
+        };
+      }
+    } catch {
+      // ignore parse failure
+    }
+    return {
+      points: 0,
+      completedSimulations: 0,
+      completedAnalyses: 0,
+      completedExams: 0,
+      ...computeLevelInfo(0),
+    };
+  },
+
+  _save(profile: GamificationProfile, doctorUid?: string): GamificationProfile {
+    const lvl = computeLevelInfo(profile.points);
+    const updated: GamificationProfile = { ...profile, ...lvl };
+    localStorage.setItem(this._storageKey(doctorUid), JSON.stringify(updated));
+    return updated;
+  },
+
+  awardSimulation(
+    score: number,
+    isOsce: boolean,
+    doctorUid?: string
+  ): { pointsEarned: number; profile: GamificationProfile } {
+    const base = 30 + Math.round(Math.max(0, Math.min(100, score)) / 2);
+    const pointsEarned = base + (isOsce ? 15 : 0);
+    const current = this.getProfile(doctorUid);
+    const profile = this._save(
+      {
+        ...current,
+        points: current.points + pointsEarned,
+        completedSimulations: current.completedSimulations + 1,
+      },
+      doctorUid
+    );
+    return { pointsEarned, profile };
+  },
+
+  awardCaseAnalysis(doctorUid?: string): GamificationProfile {
+    const current = this.getProfile(doctorUid);
+    return this._save(
+      {
+        ...current,
+        points: current.points + 15,
+        completedAnalyses: current.completedAnalyses + 1,
+      },
+      doctorUid
+    );
+  },
+
+  awardExamReading(doctorUid?: string): GamificationProfile {
+    const current = this.getProfile(doctorUid);
+    return this._save(
+      {
+        ...current,
+        points: current.points + 15,
+        completedExams: current.completedExams + 1,
+      },
+      doctorUid
+    );
+  },
+
+  reconcileFromCounts(
+    counts: {
+      analysesCount: number;
+      examsCount: number;
+      simPointsSum: number;
+      simulationsCount: number;
+    },
+    doctorUid?: string
+  ): GamificationProfile {
+    const current = this.getProfile(doctorUid);
+    const computedMinPoints =
+      counts.analysesCount * 15 +
+      counts.examsCount * 15 +
+      counts.simPointsSum;
+    const next: GamificationProfile = {
+      points: Math.max(current.points, computedMinPoints),
+      completedSimulations: Math.max(
+        current.completedSimulations,
+        counts.simulationsCount
+      ),
+      completedAnalyses: Math.max(
+        current.completedAnalyses,
+        counts.analysesCount
+      ),
+      completedExams: Math.max(current.completedExams, counts.examsCount),
+      ...computeLevelInfo(Math.max(current.points, computedMinPoints)),
+    };
+    return this._save(next, doctorUid);
   },
 };
 
@@ -366,4 +650,7 @@ export interface ExamAnalysisResponse {
 export const MedicalAIService = {
   analyzeCase: GeminiMedicalService.analyzeCase,
   analyzeMedicalExamBatch: GeminiMedicalService.analyzeMedicalExamBatch,
+  startSimulation: GeminiMedicalService.startSimulation,
+  interactSimulation: GeminiMedicalService.interactSimulation,
+  evaluateSimulation: GeminiMedicalService.evaluateSimulation,
 };

@@ -45,7 +45,7 @@ export class ErrorBoundary extends React.Component<
               <AlertTriangle className="w-6 h-6" />
             </div>
             <h2 className="text-lg font-bold text-slate-900">
-              تنبيه تقني في المزامنة
+              حدث تعذر مؤقت
             </h2>
             <p className="text-sm text-slate-700 leading-relaxed break-words">
               {friendly}

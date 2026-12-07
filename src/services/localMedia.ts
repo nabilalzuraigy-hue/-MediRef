@@ -217,7 +217,7 @@ export async function applyRedactionsToPage(
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB غير مدعوم في هذا المتصفح'));
+      reject(new Error('الحفظ على الجهاز غير مدعوم في هذا المتصفح'));
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);

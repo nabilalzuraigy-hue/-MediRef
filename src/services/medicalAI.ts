@@ -61,7 +61,7 @@ export const GeminiMedicalService = {
 
     try {
       params.onStatus?.(
-        'جاري تحليل الحالة عبر Gemini بمستوى التفكير المتوازن (Medium)...',
+        'جاري تحليل الحالة ومقارنتها بالمراجع المعتمدة...',
         'MEDIUM'
       );
 
@@ -120,7 +120,7 @@ export const GeminiMedicalService = {
       const msg =
         err instanceof Error ? err.message : 'تعذر الاتصال بخدمة التحليل';
       return {
-        error: `خطأ من خدمة الذكاء: ${msg} - لا تعتمد على نتيجة غير مكتملة`,
+        error: `تعذر إتمام التحليل: ${msg} - لا تعتمد على نتيجة غير مكتملة`,
       };
     }
   },
@@ -152,7 +152,7 @@ export const GeminiMedicalService = {
 
     try {
       params.onStatus?.(
-        'جاري قراءة الفحص عبر Gemini بمستوى التفكير المتوازن (Medium)...',
+        'جاري قراءة الفحص ومقارنته بالمراجع المعتمدة...',
         'MEDIUM'
       );
 
@@ -204,8 +204,8 @@ export const GeminiMedicalService = {
       };
     } catch (err: unknown) {
       const msg =
-        err instanceof Error ? err.message : 'تعذر تحليل الفحص عبر الخادم';
-      return { error: `خطأ: ${msg}` };
+        err instanceof Error ? err.message : 'تعذر قراءة الفحص حالياً';
+      return { error: `تعذر إتمام القراءة: ${msg}` };
     }
   },
 
@@ -226,6 +226,84 @@ export const GeminiMedicalService = {
       const msg =
         err instanceof Error ? err.message : 'تعذر جلب التحديثات الأسبوعية';
       return { updates: [], error: `خطأ: ${msg}` };
+    }
+  },
+
+  async startSimulation(params: {
+    specialty: string;
+    level: string;
+    format: string;
+    seedContext?: string;
+  }): Promise<{
+    caseId?: string;
+    patientOpening?: string;
+    vitals?: string;
+    hiddenStateToken?: string;
+    error?: string;
+  }> {
+    try {
+      return await postJson('/api/ai/sim/start', params);
+    } catch (err: unknown) {
+      return {
+        error:
+          err instanceof Error
+            ? err.message
+            : 'تعذر بدء جلسة المحاكاة، يرجى المحاولة مرة أخرى.',
+      };
+    }
+  },
+
+  async interactSimulation(params: {
+    hiddenStateToken: string;
+    actionType: 'chat' | 'order_test';
+    studentMessage?: string;
+    orderedTestId?: string;
+    history: Array<{ role: string; text: string }>;
+    orderedTests: Array<{ id: string; label: string; result: string }>;
+  }): Promise<{
+    reply?: string;
+    testResult?: { id: string; label: string; result: string };
+    limitReached?: boolean;
+    error?: string;
+  }> {
+    try {
+      return await postJson('/api/ai/sim/interact', params);
+    } catch (err: unknown) {
+      return {
+        error:
+          err instanceof Error
+            ? err.message
+            : 'تعذر التواصل مع المريض الافتراضي، يرجى المحاولة مرة أخرى.',
+      };
+    }
+  },
+
+  async evaluateSimulation(params: {
+    hiddenStateToken: string;
+    studentDiagnosis: string;
+    studentPlan: string;
+    history: Array<{ role: string; text: string }>;
+    orderedTests: Array<{ id: string; label: string; result: string }>;
+  }): Promise<{
+    score?: number;
+    caseTitle?: string;
+    correctDiagnosis?: string;
+    recommendedManagement?: string;
+    strengths?: string[];
+    redFlags?: string[];
+    references?: Array<{ point: string; source: string }>;
+    summaryFeedback?: string;
+    error?: string;
+  }> {
+    try {
+      return await postJson('/api/ai/sim/evaluate', params);
+    } catch (err: unknown) {
+      return {
+        error:
+          err instanceof Error
+            ? err.message
+            : 'تعذر تقييم المحاكاة، يرجى المحاولة مرة أخرى.',
+      };
     }
   },
 };

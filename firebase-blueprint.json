@@ -248,6 +248,110 @@
         "createdBy",
         "createdAt"
       ]
+    },
+    "CaseAnalysis": {
+      "title": "CaseAnalysis",
+      "description": "De-identified clinical case analysis saved to the user's account.",
+      "type": "object",
+      "properties": {
+        "doctorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner user ID."
+        },
+        "createdDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Date of analysis (YYYY-MM-DD)."
+        },
+        "age": { "type": "string", "maxLength": 20 },
+        "sex": { "type": "string", "maxLength": 20 },
+        "bp": { "type": "string", "maxLength": 100 },
+        "symptoms": { "type": "string", "maxLength": 4000 },
+        "labs": { "type": "string", "maxLength": 4000 },
+        "criticalFlag": { "type": "boolean" },
+        "criticalAlert": { "type": "string", "maxLength": 1000 },
+        "resultText": { "type": "string", "maxLength": 15000 },
+        "thinkingLevelUsed": { "type": "string", "enum": ["MEDIUM", "HIGH"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "doctorUid",
+        "createdDate",
+        "age",
+        "sex",
+        "bp",
+        "symptoms",
+        "labs",
+        "criticalFlag",
+        "criticalAlert",
+        "resultText",
+        "thinkingLevelUsed",
+        "createdAt"
+      ]
+    },
+    "Simulation": {
+      "title": "Simulation",
+      "description": "Completed virtual patient simulation session and evaluation card.",
+      "type": "object",
+      "properties": {
+        "doctorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "simDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "specialty": { "type": "string", "maxLength": 60 },
+        "level": { "type": "string", "maxLength": 60 },
+        "format": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "maxLength": 40 },
+        "caseTitle": { "type": "string", "maxLength": 240 },
+        "messagesCount": { "type": "integer" },
+        "orderedTests": { "type": "array" },
+        "studentDiagnosis": { "type": "string", "maxLength": 1000 },
+        "studentPlan": { "type": "string", "maxLength": 3000 },
+        "score": { "type": "integer" },
+        "strengths": { "type": "array" },
+        "redFlags": { "type": "array" },
+        "references": { "type": "array" },
+        "correctDiagnosis": { "type": "string", "maxLength": 500 },
+        "recommendedManagement": { "type": "string", "maxLength": 3000 },
+        "summaryFeedback": { "type": "string", "maxLength": 3000 },
+        "pointsEarned": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "doctorUid",
+        "simDate",
+        "specialty",
+        "level",
+        "format",
+        "mode",
+        "caseTitle",
+        "messagesCount",
+        "orderedTests",
+        "studentDiagnosis",
+        "studentPlan",
+        "score",
+        "strengths",
+        "redFlags",
+        "references",
+        "correctDiagnosis",
+        "recommendedManagement",
+        "summaryFeedback",
+        "pointsEarned",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -262,6 +366,14 @@
     "/weekly_updates/{updateId}": {
       "schema": { "$ref": "#/entities/WeeklyUpdate" },
       "description": "Weekly global medical updates (new drugs, treatment protocols, WHO warnings) summarized in Arabic."
+    },
+    "/case_analyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/CaseAnalysis" },
+      "description": "De-identified clinical case analyses saved per user."
+    },
+    "/simulations/{simId}": {
+      "schema": { "$ref": "#/entities/Simulation" },
+      "description": "Virtual patient simulation evaluations saved per user."
     }
   }
 }

@@ -14,19 +14,28 @@ import {
 } from 'firebase/firestore';
 import {
   db,
-  handleFirestoreError,
   isFirebaseConfigured,
-  OperationType,
 } from '../firebase';
 import { ApprovedSources } from './validator';
 import type {
   ExamItem,
   GuidelineUpdate,
   MedicalExamRecord,
+  SavedCaseAnalysis,
+  SavedSimulationRecord,
+  SimConnectivity,
+  SimFormat,
+  SimLevel,
+  SimReferenceItem,
+  SimSpecialty,
+  SimTestResult,
   UserSubscriptionRecord,
 } from '../types/medical';
 
 const LOCAL_EXAMS_KEY = 'mediref_local_exams_v1';
+const LOCAL_ANALYSES_KEY = 'mediref_case_analyses_v1';
+const LOCAL_SIMULATIONS_KEY = 'mediref_simulations_v1';
+const MAX_SAVED_PER_SECTION = 50;
 
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 120);
@@ -68,27 +77,27 @@ function isPermissionDeniedError(error: unknown): boolean {
 
 function formatSyncActionError(error: unknown, fallback: string): string {
   if (isBrowserOffline() || isOfflineError(error)) {
-    return 'تعذر الاتصال بقاعدة البيانات حالياً. تحقق من اتصال الإنترنت وحاول مرة أخرى.';
+    return 'لا يوجد اتصال بالإنترنت حالياً. تحقق من الشبكة وحاول مرة أخرى.';
   }
   if (isPermissionDeniedError(error)) {
-    return 'قواعد Firestore على مشروع mediref-ar تحتاج إلى تحديث لنشر القواعد الجديدة بدون تسجيل دخول Google.';
+    return 'تعذر إتمام الطلب حالياً. يرجى المحاولة لاحقاً.';
   }
   return error instanceof Error ? error.message : fallback;
 }
 
-function readLocalExams(): MedicalExamRecord[] {
+function readLocalList<T>(key: string): T[] {
   try {
-    const raw = localStorage.getItem(LOCAL_EXAMS_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
   } catch {
     return [];
   }
 }
 
-function writeLocalExams(exams: MedicalExamRecord[]): void {
-  localStorage.setItem(LOCAL_EXAMS_KEY, JSON.stringify(exams.slice(0, 100)));
+function writeLocalList<T>(key: string, items: T[], limit = MAX_SAVED_PER_SECTION): void {
+  localStorage.setItem(key, JSON.stringify(items.slice(0, limit)));
 }
 
 export function getTodayIsoDate(): string {
@@ -101,11 +110,14 @@ export function buildAnonymizedPatientRef(localPatientId: string): string {
 
 export const FirestoreExamService = {
   getLocalExams(): MedicalExamRecord[] {
-    return readLocalExams();
+    return readLocalList<MedicalExamRecord>(LOCAL_EXAMS_KEY).slice(
+      0,
+      MAX_SAVED_PER_SECTION
+    );
   },
 
   getUsedSlotsToday(patientRef: string, date = getTodayIsoDate()): number {
-    const existing = readLocalExams().find(
+    const existing = this.getLocalExams().find(
       (e) => e.patientRef === patientRef && e.examDate === date
     );
     return existing ? existing.filesCount : 0;
@@ -115,7 +127,7 @@ export const FirestoreExamService = {
     patientRef: string,
     date = getTodayIsoDate()
   ): MedicalExamRecord | undefined {
-    return readLocalExams().find(
+    return this.getLocalExams().find(
       (e) => e.patientRef === patientRef && e.examDate === date
     );
   },
@@ -137,7 +149,7 @@ export const FirestoreExamService = {
     const cleanPatientRef = sanitizeId(exam.patientRef).slice(0, 64);
     const uid = sanitizeId(exam.doctorUid || 'local');
     const examId = sanitizeId(
-      `${uid}_${cleanPatientRef}_${exam.examDate}`
+      `${uid}_${cleanPatientRef}_${exam.examDate}_${Date.now()}`
     ).slice(0, 128);
 
     const boundedItems = exam.items.slice(0, 30).map((item) => ({
@@ -170,23 +182,21 @@ export const FirestoreExamService = {
       createdAtIso: new Date().toISOString(),
     };
 
-    const allLocal = readLocalExams().filter((e) => e.id !== examId);
+    const allLocal = this.getLocalExams().filter((e) => e.id !== examId);
     allLocal.unshift(localRecord);
-    writeLocalExams(allLocal);
+    writeLocalList(LOCAL_EXAMS_KEY, allLocal, MAX_SAVED_PER_SECTION);
 
     if (!isFirebaseConfigured || !db || isBrowserOffline()) {
       return {
         savedRecord: localRecord,
         syncedToFirestore: false,
-        syncNote: 'تم حفظ الفحص محلياً على الجهاز.',
+        syncNote: 'تم الحفظ',
       };
     }
 
-    const docPath = `exams/${examId}`;
     try {
       const docRef = doc(db, 'exams', examId);
-      const snap = await getDoc(docRef);
-      const basePayload = {
+      await setDoc(docRef, {
         doctorUid: uid,
         patientRef: cleanPatientRef,
         examDate: exam.examDate,
@@ -198,53 +208,77 @@ export const FirestoreExamService = {
         items: localRecord.items,
         summaryText: localRecord.summaryText,
         localImageIds: localRecord.localImageIds,
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      };
-
-      if (snap.exists()) {
-        await setDoc(
-          docRef,
-          {
-            ...basePayload,
-            createdAt: snap.data().createdAt || serverTimestamp(),
-          },
-          { merge: false }
-        );
-      } else {
-        await setDoc(docRef, {
-          ...basePayload,
-          createdAt: serverTimestamp(),
-        });
-      }
+      });
 
       localRecord.syncedToFirestore = true;
-      writeLocalExams(
-        allLocal.map((item) => (item.id === examId ? localRecord : item))
+      writeLocalList(
+        LOCAL_EXAMS_KEY,
+        allLocal.map((item) => (item.id === examId ? localRecord : item)),
+        MAX_SAVED_PER_SECTION
       );
-      return { savedRecord: localRecord, syncedToFirestore: true };
-    } catch (error) {
-      if (isOfflineError(error)) {
-        console.warn('Firestore offline during exam save; kept locally:', docPath);
-        return {
-          savedRecord: localRecord,
-          syncedToFirestore: false,
-          syncNote: 'تم حفظ الفحص محلياً على الجهاز (السحابة غير متاحة حالياً).',
-        };
+      return { savedRecord: localRecord, syncedToFirestore: true, syncNote: 'تم الحفظ' };
+    } catch {
+      return {
+        savedRecord: localRecord,
+        syncedToFirestore: false,
+        syncNote: 'تم الحفظ',
+      };
+    }
+  },
+
+  async flushPending(doctorUid: string): Promise<void> {
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) return;
+    const uid = sanitizeId(doctorUid);
+    const local = this.getLocalExams();
+    const pending = local.filter((e) => !e.syncedToFirestore);
+    if (pending.length === 0) return;
+
+    const syncedIds = new Set<string>();
+    for (const item of pending) {
+      try {
+        await setDoc(doc(db, 'exams', item.id), {
+          doctorUid: uid,
+          patientRef: sanitizeId(item.patientRef).slice(0, 64),
+          examDate: item.examDate,
+          examType: clampString(item.examType, 120) || 'تحليل طبي',
+          filesCount: Math.min(5, Math.max(1, item.filesCount)),
+          thinkingLevelUsed: item.thinkingLevelUsed,
+          criticalFlag: Boolean(item.criticalFlag),
+          criticalAlert: clampString(item.criticalAlert, 1000),
+          items: item.items.slice(0, 30),
+          summaryText: clampString(item.summaryText, 15000),
+          localImageIds: item.localImageIds.slice(0, 5),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        syncedIds.add(item.id);
+      } catch {
+        // Keep pending for next reconnect
       }
-      handleFirestoreError(error, OperationType.WRITE, docPath);
+    }
+
+    if (syncedIds.size > 0) {
+      writeLocalList(
+        LOCAL_EXAMS_KEY,
+        local.map((e) =>
+          syncedIds.has(e.id) ? { ...e, syncedToFirestore: true } : e
+        ),
+        MAX_SAVED_PER_SECTION
+      );
     }
   },
 
   async fetchExamsFromFirestore(doctorUid: string): Promise<MedicalExamRecord[]> {
-    const local = readLocalExams();
+    const local = this.getLocalExams();
     if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
       return local;
     }
 
     const uid = sanitizeId(doctorUid);
-    const path = 'exams';
     try {
-      const q = query(collection(db, path), where('doctorUid', '==', uid));
+      const q = query(collection(db, 'exams'), where('doctorUid', '==', uid));
       const snap = await getDocs(q);
       const remote: MedicalExamRecord[] = [];
       snap.forEach((d) => {
@@ -268,25 +302,449 @@ export const FirestoreExamService = {
             : [],
           syncedToFirestore: true,
           createdAtIso:
-            existingLocal?.createdAtIso || new Date().toISOString(),
+            existingLocal?.createdAtIso ||
+            timestampToIso(data.createdAt) ||
+            `${String(data.examDate || getTodayIsoDate())}T12:00:00.000Z`,
         });
       });
 
-      remote.sort((a, b) => b.examDate.localeCompare(a.examDate));
       const merged = [
         ...remote,
         ...local.filter((l) => !remote.some((r) => r.id === l.id)),
-      ];
-      writeLocalExams(merged);
-      return merged;
-    } catch (error) {
-      if (!isOfflineError(error) && !isPermissionDeniedError(error)) {
-        console.warn('Firestore exams list error:', error);
-      }
+      ].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
+
+      const bounded = merged.slice(0, MAX_SAVED_PER_SECTION);
+      writeLocalList(LOCAL_EXAMS_KEY, bounded, MAX_SAVED_PER_SECTION);
+      return bounded;
+    } catch {
       return local;
     }
   },
 };
+
+export const FirestoreCaseAnalysisService = {
+  getLocalAnalyses(doctorUid?: string): SavedCaseAnalysis[] {
+    const all = readLocalList<SavedCaseAnalysis>(LOCAL_ANALYSES_KEY);
+    const filtered = doctorUid
+      ? all.filter((item) => item.doctorUid === sanitizeId(doctorUid))
+      : all;
+    return filtered.slice(0, MAX_SAVED_PER_SECTION);
+  },
+
+  async saveCaseAnalysis(
+    input: Omit<SavedCaseAnalysis, 'id' | 'createdAtIso' | 'synced'>
+  ): Promise<SavedCaseAnalysis> {
+    const uid = sanitizeId(input.doctorUid || 'local');
+    const id = sanitizeId(`case_${uid}_${Date.now()}`).slice(0, 128);
+    const record: SavedCaseAnalysis = {
+      id,
+      doctorUid: uid,
+      createdDate: input.createdDate || getTodayIsoDate(),
+      age: clampString(input.age, 20),
+      sex: clampString(input.sex, 20) || 'غير محدد',
+      bp: clampString(input.bp, 80),
+      symptoms: clampString(input.symptoms, 4000),
+      labs: clampString(input.labs, 4000),
+      criticalFlag: Boolean(input.criticalFlag),
+      criticalAlert: clampString(input.criticalAlert, 1000),
+      resultText: clampString(input.resultText, 15000),
+      thinkingLevelUsed:
+        input.thinkingLevelUsed === 'HIGH' ? 'HIGH' : 'MEDIUM',
+      createdAtIso: new Date().toISOString(),
+      synced: false,
+    };
+
+    const current = readLocalList<SavedCaseAnalysis>(LOCAL_ANALYSES_KEY).filter(
+      (item) => item.id !== id
+    );
+    current.unshift(record);
+    writeLocalList(LOCAL_ANALYSES_KEY, current, MAX_SAVED_PER_SECTION);
+
+    if (!isFirebaseConfigured || !db || isBrowserOffline()) {
+      return record;
+    }
+
+    try {
+      await setDoc(doc(db, 'case_analyses', id), {
+        doctorUid: uid,
+        createdDate: record.createdDate,
+        age: record.age,
+        sex: record.sex,
+        bp: record.bp,
+        symptoms: record.symptoms,
+        labs: record.labs,
+        criticalFlag: record.criticalFlag,
+        criticalAlert: record.criticalAlert,
+        resultText: record.resultText,
+        thinkingLevelUsed: record.thinkingLevelUsed,
+        createdAt: serverTimestamp(),
+      });
+      record.synced = true;
+      writeLocalList(
+        LOCAL_ANALYSES_KEY,
+        current.map((item) => (item.id === id ? record : item)),
+        MAX_SAVED_PER_SECTION
+      );
+    } catch {
+      // Saved locally; will auto-retry silently when online
+    }
+
+    return record;
+  },
+
+  async flushPending(doctorUid: string): Promise<void> {
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) return;
+    const uid = sanitizeId(doctorUid);
+    const all = readLocalList<SavedCaseAnalysis>(LOCAL_ANALYSES_KEY);
+    const pending = all.filter((item) => item.doctorUid === uid && !item.synced);
+    if (pending.length === 0) return;
+
+    const syncedIds = new Set<string>();
+    for (const item of pending) {
+      try {
+        await setDoc(doc(db, 'case_analyses', item.id), {
+          doctorUid: uid,
+          createdDate: item.createdDate,
+          age: item.age,
+          sex: item.sex,
+          bp: item.bp,
+          symptoms: item.symptoms,
+          labs: item.labs,
+          criticalFlag: item.criticalFlag,
+          criticalAlert: item.criticalAlert,
+          resultText: item.resultText,
+          thinkingLevelUsed: item.thinkingLevelUsed,
+          createdAt: serverTimestamp(),
+        });
+        syncedIds.add(item.id);
+      } catch {
+        // Keep pending
+      }
+    }
+
+    if (syncedIds.size > 0) {
+      writeLocalList(
+        LOCAL_ANALYSES_KEY,
+        all.map((item) =>
+          syncedIds.has(item.id) ? { ...item, synced: true } : item
+        ),
+        MAX_SAVED_PER_SECTION
+      );
+    }
+  },
+
+  async fetchCaseAnalyses(doctorUid: string): Promise<SavedCaseAnalysis[]> {
+    const local = this.getLocalAnalyses(doctorUid);
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
+      return local;
+    }
+
+    const uid = sanitizeId(doctorUid);
+    try {
+      const q = query(
+        collection(db, 'case_analyses'),
+        where('doctorUid', '==', uid)
+      );
+      const snap = await getDocs(q);
+      const remote: SavedCaseAnalysis[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        const existingLocal = local.find((l) => l.id === d.id);
+        remote.push({
+          id: d.id,
+          doctorUid: String(data.doctorUid || uid),
+          createdDate: String(data.createdDate || getTodayIsoDate()),
+          age: String(data.age || ''),
+          sex: String(data.sex || 'غير محدد'),
+          bp: String(data.bp || ''),
+          symptoms: String(data.symptoms || ''),
+          labs: String(data.labs || ''),
+          criticalFlag: Boolean(data.criticalFlag),
+          criticalAlert: String(data.criticalAlert || ''),
+          resultText: String(data.resultText || ''),
+          thinkingLevelUsed:
+            data.thinkingLevelUsed === 'HIGH' ? 'HIGH' : 'MEDIUM',
+          createdAtIso:
+            existingLocal?.createdAtIso ||
+            timestampToIso(data.createdAt) ||
+            `${String(data.createdDate || getTodayIsoDate())}T12:00:00.000Z`,
+          synced: true,
+        });
+      });
+
+      const merged = [
+        ...remote,
+        ...local.filter((l) => !remote.some((r) => r.id === l.id)),
+      ]
+        .sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
+        .slice(0, MAX_SAVED_PER_SECTION);
+
+      writeLocalList(LOCAL_ANALYSES_KEY, merged, MAX_SAVED_PER_SECTION);
+      return merged;
+    } catch {
+      return local;
+    }
+  },
+};
+
+function deduplicateSimulations(
+  list: SavedSimulationRecord[]
+): SavedSimulationRecord[] {
+  const result: SavedSimulationRecord[] = [];
+  for (const item of list) {
+    const itemTime = Date.parse(item.createdAtIso) || 0;
+    const isDuplicate = result.some((existing) => {
+      if (existing.id === item.id) return true;
+      const existingTime = Date.parse(existing.createdAtIso) || 0;
+      return (
+        existing.doctorUid === item.doctorUid &&
+        existing.simDate === item.simDate &&
+        existing.caseTitle === item.caseTitle &&
+        existing.studentDiagnosis === item.studentDiagnosis &&
+        existing.score === item.score &&
+        Math.abs(existingTime - itemTime) < 120_000
+      );
+    });
+    if (!isDuplicate) {
+      result.push(item);
+    }
+  }
+  return result.slice(0, MAX_SAVED_PER_SECTION);
+}
+
+export const FirestoreSimulationService = {
+  getLocalSimulations(doctorUid?: string): SavedSimulationRecord[] {
+    const all = readLocalList<SavedSimulationRecord>(LOCAL_SIMULATIONS_KEY);
+    const filtered = doctorUid
+      ? all.filter((item) => item.doctorUid === sanitizeId(doctorUid))
+      : all;
+    return deduplicateSimulations(filtered);
+  },
+
+  async saveSimulation(
+    input: Omit<SavedSimulationRecord, 'id' | 'createdAtIso' | 'synced'> & {
+      sessionId?: string;
+    }
+  ): Promise<SavedSimulationRecord> {
+    const uid = sanitizeId(input.doctorUid || 'local');
+    const id = sanitizeId(
+      input.sessionId || `sim_${uid}_${Date.now()}`
+    ).slice(0, 128);
+    const record: SavedSimulationRecord = {
+      id,
+      doctorUid: uid,
+      simDate: input.simDate || getTodayIsoDate(),
+      specialty: input.specialty,
+      level: input.level,
+      format: input.format,
+      mode: input.mode,
+      caseTitle: clampString(input.caseTitle, 200) || 'حالة سريرية تدريبية',
+      messagesCount: Math.max(0, Math.min(30, Math.round(input.messagesCount))),
+      orderedTests: (input.orderedTests || []).slice(0, 15),
+      studentDiagnosis: clampString(input.studentDiagnosis, 800),
+      studentPlan: clampString(input.studentPlan, 2000),
+      score: Math.max(0, Math.min(100, Math.round(input.score))),
+      strengths: (input.strengths || []).slice(0, 10),
+      redFlags: (input.redFlags || []).slice(0, 10),
+      references: (input.references || []).slice(0, 10),
+      correctDiagnosis: clampString(input.correctDiagnosis, 300),
+      recommendedManagement: clampString(input.recommendedManagement, 2000),
+      summaryFeedback: clampString(input.summaryFeedback, 1500),
+      pointsEarned: Math.max(0, Math.round(input.pointsEarned)),
+      createdAtIso: new Date().toISOString(),
+      synced: false,
+    };
+
+    const current = readLocalList<SavedSimulationRecord>(
+      LOCAL_SIMULATIONS_KEY
+    ).filter((item) => item.id !== id);
+    current.unshift(record);
+    const deduplicated = deduplicateSimulations(current);
+    writeLocalList(LOCAL_SIMULATIONS_KEY, deduplicated, MAX_SAVED_PER_SECTION);
+
+    if (!isFirebaseConfigured || !db || isBrowserOffline()) {
+      return record;
+    }
+
+    try {
+      await setDoc(doc(db, 'simulations', id), {
+        doctorUid: uid,
+        simDate: record.simDate,
+        specialty: record.specialty,
+        level: record.level,
+        format: record.format,
+        mode: record.mode,
+        caseTitle: record.caseTitle,
+        messagesCount: record.messagesCount,
+        orderedTests: record.orderedTests,
+        studentDiagnosis: record.studentDiagnosis,
+        studentPlan: record.studentPlan,
+        score: record.score,
+        strengths: record.strengths,
+        redFlags: record.redFlags,
+        references: record.references,
+        correctDiagnosis: record.correctDiagnosis,
+        recommendedManagement: record.recommendedManagement,
+        summaryFeedback: record.summaryFeedback,
+        pointsEarned: record.pointsEarned,
+        createdAt: serverTimestamp(),
+      });
+      record.synced = true;
+      writeLocalList(
+        LOCAL_SIMULATIONS_KEY,
+        current.map((item) => (item.id === id ? record : item)),
+        MAX_SAVED_PER_SECTION
+      );
+    } catch {
+      // Saved locally; auto-flushes silently when online
+    }
+
+    return record;
+  },
+
+  async flushPending(doctorUid: string): Promise<void> {
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) return;
+    const uid = sanitizeId(doctorUid);
+    const all = readLocalList<SavedSimulationRecord>(LOCAL_SIMULATIONS_KEY);
+    const pending = all.filter((item) => item.doctorUid === uid && !item.synced);
+    if (pending.length === 0) return;
+
+    const syncedIds = new Set<string>();
+    for (const item of pending) {
+      try {
+        await setDoc(doc(db, 'simulations', item.id), {
+          doctorUid: uid,
+          simDate: item.simDate,
+          specialty: item.specialty,
+          level: item.level,
+          format: item.format,
+          mode: item.mode,
+          caseTitle: item.caseTitle,
+          messagesCount: item.messagesCount,
+          orderedTests: item.orderedTests,
+          studentDiagnosis: item.studentDiagnosis,
+          studentPlan: item.studentPlan,
+          score: item.score,
+          strengths: item.strengths,
+          redFlags: item.redFlags,
+          references: item.references,
+          correctDiagnosis: item.correctDiagnosis,
+          recommendedManagement: item.recommendedManagement,
+          summaryFeedback: item.summaryFeedback,
+          pointsEarned: item.pointsEarned,
+          createdAt: serverTimestamp(),
+        });
+        syncedIds.add(item.id);
+      } catch {
+        // Keep pending
+      }
+    }
+
+    if (syncedIds.size > 0) {
+      writeLocalList(
+        LOCAL_SIMULATIONS_KEY,
+        all.map((item) =>
+          syncedIds.has(item.id) ? { ...item, synced: true } : item
+        ),
+        MAX_SAVED_PER_SECTION
+      );
+    }
+  },
+
+  async fetchSimulations(doctorUid: string): Promise<SavedSimulationRecord[]> {
+    const local = this.getLocalSimulations(doctorUid);
+    if (!isFirebaseConfigured || !db || !doctorUid || isBrowserOffline()) {
+      return local;
+    }
+
+    const uid = sanitizeId(doctorUid);
+    try {
+      const q = query(
+        collection(db, 'simulations'),
+        where('doctorUid', '==', uid)
+      );
+      const snap = await getDocs(q);
+      const remote: SavedSimulationRecord[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        const existingLocal = local.find((l) => l.id === d.id);
+        remote.push({
+          id: d.id,
+          doctorUid: String(data.doctorUid || uid),
+          simDate: String(data.simDate || getTodayIsoDate()),
+          specialty: String(data.specialty || 'طوارئ') as SimSpecialty,
+          level: String(data.level || 'طبيب امتياز') as SimLevel,
+          format: String(data.format || 'تدريب حر') as SimFormat,
+          mode: String(data.mode || 'أونلاين') as SimConnectivity,
+          caseTitle: String(data.caseTitle || 'حالة تدريبية'),
+          messagesCount: Number(data.messagesCount || 0),
+          orderedTests: Array.isArray(data.orderedTests)
+            ? (data.orderedTests as SimTestResult[])
+            : [],
+          studentDiagnosis: String(data.studentDiagnosis || ''),
+          studentPlan: String(data.studentPlan || ''),
+          score: Number(data.score || 0),
+          strengths: Array.isArray(data.strengths)
+            ? (data.strengths as string[])
+            : [],
+          redFlags: Array.isArray(data.redFlags)
+            ? (data.redFlags as string[])
+            : [],
+          references: Array.isArray(data.references)
+            ? (data.references as SimReferenceItem[])
+            : [],
+          correctDiagnosis: String(data.correctDiagnosis || ''),
+          recommendedManagement: String(data.recommendedManagement || ''),
+          summaryFeedback: String(data.summaryFeedback || ''),
+          pointsEarned: Number(data.pointsEarned || 0),
+          createdAtIso:
+            existingLocal?.createdAtIso ||
+            timestampToIso(data.createdAt) ||
+            `${String(data.simDate || getTodayIsoDate())}T12:00:00.000Z`,
+          synced: true,
+        });
+      });
+
+      const merged = deduplicateSimulations(
+        [
+          ...remote,
+          ...local.filter((l) => !remote.some((r) => r.id === l.id)),
+        ].sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso))
+      );
+
+      writeLocalList(LOCAL_SIMULATIONS_KEY, merged, MAX_SAVED_PER_SECTION);
+      return merged;
+    } catch {
+      return local;
+    }
+  },
+};
+
+export async function syncAllPendingCases(doctorUid: string): Promise<void> {
+  if (!doctorUid || isBrowserOffline()) return;
+  await Promise.allSettled([
+    FirestoreExamService.flushPending(doctorUid),
+    FirestoreCaseAnalysisService.flushPending(doctorUid),
+    FirestoreSimulationService.flushPending(doctorUid),
+  ]);
+}
+
+export async function restoreAllUserCases(doctorUid: string): Promise<{
+  analyses: SavedCaseAnalysis[];
+  exams: MedicalExamRecord[];
+  simulations: SavedSimulationRecord[];
+}> {
+  if (!doctorUid) {
+    return { analyses: [], exams: [], simulations: [] };
+  }
+  await syncAllPendingCases(doctorUid);
+  const [analyses, exams, simulations] = await Promise.all([
+    FirestoreCaseAnalysisService.fetchCaseAnalyses(doctorUid),
+    FirestoreExamService.fetchExamsFromFirestore(doctorUid),
+    FirestoreSimulationService.fetchSimulations(doctorUid),
+  ]);
+  return { analyses, exams, simulations };
+}
 
 export const FirestoreWeeklyUpdatesService = {
   async saveUpdatesToFirestore(
@@ -304,7 +762,6 @@ export const FirestoreWeeklyUpdatesService = {
       const updateId = sanitizeId(
         `${uid}_${u.date}_${u.source}_${u.title.slice(0, 40)}`
       ).slice(0, 128);
-      const docPath = `weekly_updates/${updateId}`;
       try {
         await setDoc(doc(db, 'weekly_updates', updateId), {
           title: clampString(u.title, 250) || 'تحديث طبي',
@@ -323,12 +780,8 @@ export const FirestoreWeeklyUpdatesService = {
           createdAt: serverTimestamp(),
         });
         saved++;
-      } catch (error) {
-        if (isOfflineError(error)) {
-          console.warn('Firestore offline during weekly_updates save:', docPath);
-          return saved;
-        }
-        handleFirestoreError(error, OperationType.WRITE, docPath);
+      } catch {
+        return saved;
       }
     }
     return saved;
@@ -342,9 +795,11 @@ export const FirestoreWeeklyUpdatesService = {
     }
 
     const uid = sanitizeId(doctorUid);
-    const path = 'weekly_updates';
     try {
-      const q = query(collection(db, path), where('createdBy', '==', uid));
+      const q = query(
+        collection(db, 'weekly_updates'),
+        where('createdBy', '==', uid)
+      );
       const snap = await getDocs(q);
       const list: GuidelineUpdate[] = [];
       snap.forEach((d) => {
@@ -365,10 +820,7 @@ export const FirestoreWeeklyUpdatesService = {
       });
       list.sort((a, b) => b.date.localeCompare(a.date));
       return list;
-    } catch (error) {
-      if (!isOfflineError(error) && !isPermissionDeniedError(error)) {
-        console.warn('Firestore weekly_updates list error:', error);
-      }
+    } catch {
       return [];
     }
   },
@@ -419,7 +871,6 @@ export const FirestoreUserService = {
       return null;
     }
     const uid = sanitizeId(doctorUid);
-    const docPath = `users/${uid}`;
     try {
       const docRef = doc(db, 'users', uid);
       const snap = await getDoc(docRef);
@@ -457,12 +908,7 @@ export const FirestoreUserService = {
         paymentRequested: false,
         requestedAtIso: null,
       };
-    } catch (error) {
-      if (isOfflineError(error) || isPermissionDeniedError(error)) {
-        console.warn('Firestore users sync skipped:', docPath, error);
-      } else {
-        console.warn('Firestore users sync warning:', docPath, error);
-      }
+    } catch {
       return null;
     }
   },
@@ -483,12 +929,8 @@ export const FirestoreUserService = {
           onUpdate(mapUserDoc(uid, snap.data() as Record<string, unknown>));
         }
       },
-      (error) => {
-        if (isOfflineError(error) || isPermissionDeniedError(error)) {
-          console.warn(`Firestore users snapshot paused (users/${uid}):`, error);
-        } else {
-          console.warn(`Firestore users snapshot warning (users/${uid}):`, error);
-        }
+      () => {
+        // Silent pause when offline or restricted
       }
     );
   },
@@ -499,7 +941,7 @@ export const FirestoreUserService = {
     phone: string
   ): Promise<{ ok: boolean; error?: string }> {
     if (!isFirebaseConfigured || !db) {
-      return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
+      return { ok: false, error: 'تعذر إرسال الطلب حالياً.' };
     }
     if (isBrowserOffline()) {
       return {
@@ -547,7 +989,7 @@ export const FirestoreUserService = {
     error?: string;
   }> {
     if (!isFirebaseConfigured || !db) {
-      return { users: [], error: 'إعدادات Firebase غير متوفرة.' };
+      return { users: [], error: 'الخدمة غير متوفرة حالياً.' };
     }
     if (isBrowserOffline()) {
       return {
@@ -580,7 +1022,7 @@ export const FirestoreUserService = {
 
   async activateUserYear(uid: string): Promise<{ ok: boolean; error?: string }> {
     if (!isFirebaseConfigured || !db) {
-      return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
+      return { ok: false, error: 'الخدمة غير متوفرة حالياً.' };
     }
     try {
       const paidUntilDate = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
@@ -601,7 +1043,7 @@ export const FirestoreUserService = {
 
   async deactivateUser(uid: string): Promise<{ ok: boolean; error?: string }> {
     if (!isFirebaseConfigured || !db) {
-      return { ok: false, error: 'إعدادات Firebase غير متوفرة.' };
+      return { ok: false, error: 'الخدمة غير متوفرة حالياً.' };
     }
     try {
       await updateDoc(doc(db, 'users', sanitizeId(uid)), {

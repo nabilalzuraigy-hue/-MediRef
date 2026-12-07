@@ -50,7 +50,7 @@ export const MedicalNewsScreen: React.FC<MedicalNewsScreenProps> = ({
     if (res.error) {
       setError(res.error);
     } else if (res.syncedCount && res.syncedCount > 0) {
-      setSyncMessage(`✅ تم حفظ ${res.syncedCount} تحديث جديد في Firestore (weekly_updates).`);
+      setSyncMessage('تم الحفظ');
     }
     setUpdates(GuidelineUpdateService.getSavedUpdates());
     GuidelineUpdateService.markAllRead();
@@ -88,7 +88,7 @@ export const MedicalNewsScreen: React.FC<MedicalNewsScreenProps> = ({
             التحديثات الأسبوعية
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            أدوية جديدة · بروتوكولات علاج جديدة · تحذيرات منظمة الصحة العالمية (ملخصة بالعربي في 3 أسطر · مجموعة weekly_updates)
+            أدوية جديدة · بروتوكولات علاج جديدة · تحذيرات منظمة الصحة العالمية (ملخصة بالعربي في 3 أسطر)
           </p>
         </div>
 

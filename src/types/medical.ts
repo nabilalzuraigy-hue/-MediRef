@@ -120,10 +120,10 @@ export interface ValidationStatus {
 
 export type ActiveTab =
   | 'home'
-  | 'analyze'
+  | 'clinical_lab'
+  | 'my_cases'
   | 'library'
   | 'drugs'
-  | 'imaging'
   | 'patients'
   | 'calculators'
   | 'news';
@@ -140,3 +140,98 @@ export interface UserSubscriptionRecord {
   requestedAtIso: string | null;
 }
 
+export interface SavedCaseAnalysis {
+  id: string;
+  doctorUid: string;
+  createdDate: string; // YYYY-MM-DD
+  age: string;
+  sex: string;
+  bp: string;
+  symptoms: string;
+  labs: string;
+  criticalFlag: boolean;
+  criticalAlert: string;
+  resultText: string;
+  thinkingLevelUsed: 'MEDIUM' | 'HIGH';
+  createdAtIso: string;
+  synced?: boolean;
+}
+
+export type SimSpecialty = 'طوارئ' | 'باطنة' | 'أطفال' | 'نساء وولادة';
+export type SimLevel = 'طالب سنة رابعة' | 'طبيب امتياز' | 'طبيب مقيم';
+export type SimFormat = 'تدريب حر' | 'وضع OSCE';
+export type SimConnectivity = 'أونلاين' | 'أوفلاين';
+
+export type SimTestOrderId =
+  | 'physical_exam'
+  | 'ecg'
+  | 'cbc'
+  | 'cxr'
+  | 'abg'
+  | 'rft_lft'
+  | 'urinalysis'
+  | 'troponin'
+  | 'glucose_electrolytes'
+  | 'ultrasound';
+
+export interface SimChatMessage {
+  role: 'patient' | 'student' | 'system';
+  text: string;
+  timestampIso: string;
+}
+
+export interface SimTestResult {
+  id: SimTestOrderId;
+  label: string;
+  result: string;
+  orderedAtIso: string;
+}
+
+export interface SimReferenceItem {
+  point: string;
+  source: string;
+}
+
+export interface SimEvaluation {
+  score: number;
+  strengths: string[];
+  redFlags: string[];
+  references: SimReferenceItem[];
+  correctDiagnosis: string;
+  recommendedManagement: string;
+  summaryFeedback: string;
+}
+
+export interface SavedSimulationRecord {
+  id: string;
+  doctorUid: string;
+  simDate: string; // YYYY-MM-DD
+  specialty: SimSpecialty;
+  level: SimLevel;
+  format: SimFormat;
+  mode: SimConnectivity;
+  caseTitle: string;
+  messagesCount: number;
+  orderedTests: SimTestResult[];
+  studentDiagnosis: string;
+  studentPlan: string;
+  score: number;
+  strengths: string[];
+  redFlags: string[];
+  references: SimReferenceItem[];
+  correctDiagnosis: string;
+  recommendedManagement: string;
+  summaryFeedback: string;
+  pointsEarned: number;
+  createdAtIso: string;
+  synced?: boolean;
+}
+
+export interface GamificationProfile {
+  points: number;
+  completedSimulations: number;
+  completedAnalyses: number;
+  completedExams: number;
+  levelTitle: string;
+  nextLevelPoints: number;
+}

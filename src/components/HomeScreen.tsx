@@ -6,7 +6,6 @@ import {
   Calculator,
   ChevronDown,
   ChevronUp,
-  FileScan,
   FlaskConical,
   Newspaper,
   Pill,
@@ -33,10 +32,10 @@ const QUICK_WORKSPACES: {
   iconColor: string;
 }[] = [
   {
-    tab: 'analyze',
-    title: 'تحليل حالة بالذكاء',
-    subtitle: 'تحليل سريري مرجعي للأعراض والتحاليل والضغط مع احتمالات وتنبيهات الطوارئ',
-    mode: 'أونلاين · مرجعي فقط',
+    tab: 'clinical_lab',
+    title: 'مختبر الحالة السريرية',
+    subtitle: 'تحليل الحالة وقراءة وترجمة الفحوصات ومحاكاة المريض الافتراضي مع تبويب حالاتي الفرعي',
+    mode: 'أونلاين وأوفلاين',
     icon: BrainCircuit,
     iconBg: 'bg-teal-50',
     iconColor: 'text-[#00897B]',
@@ -58,15 +57,6 @@ const QUICK_WORKSPACES: {
     icon: Pill,
     iconBg: 'bg-orange-50',
     iconColor: 'text-orange-600',
-  },
-  {
-    tab: 'imaging',
-    title: 'قراءة وترجمة الفحوصات',
-    subtitle: 'ضغط وحفظ الصور بالهاتف حتى 5 صور أو 5 صفحات PDF مع إخفاء اسم المريض للخصوصية',
-    mode: 'أونلاين · مرجعي فقط',
-    icon: FileScan,
-    iconBg: 'bg-purple-50',
-    iconColor: 'text-purple-600',
   },
   {
     tab: 'patients',
@@ -191,9 +181,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           </p>
         </div>
         <div className="py-3 md:py-0 md:px-4">
-          <p className="text-xs font-semibold text-slate-500">الميزات السحابية</p>
+          <p className="text-xs font-semibold text-slate-500">الميزات المتصلة بالإنترنت</p>
           <p className="text-sm font-semibold text-slate-900 mt-1">
-            تحليل الحالات + قراءة الأشعة + التحديث الأسبوعي
+            تحليل الحالات + قراءة الفحوصات + المحاكاة الحرة + التحديث الأسبوعي
           </p>
         </div>
         <div className="pt-3 md:pt-0 md:pr-4">

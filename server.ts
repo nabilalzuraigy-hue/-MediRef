@@ -3,10 +3,68 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const FREE_MODEL = 'gemini-4-hydrogen';
 const PORT = Number(process.env.PORT || 3000);
+const EPHEMERAL_SIM_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSimAesKey(): Buffer {
+  const seed =
+    (process.env.SIM_STATE_SECRET || '').trim() ||
+    (process.env.GEMINI_API_KEY || '').trim() ||
+    EPHEMERAL_SIM_SECRET;
+  return crypto
+    .createHmac('sha256', seed)
+    .update('mediref-virtual-patient-state-v1')
+    .digest();
+}
+
+interface HiddenSimCaseState {
+  caseId: string;
+  specialty: string;
+  level: string;
+  format: string;
+  caseTitle: string;
+  vitals: string;
+  hiddenDiagnosis: string;
+  clinicalTruthSummary: string;
+  expectedRedFlags: string[];
+  createdAt: number;
+}
+
+function encryptSimState(state: HiddenSimCaseState): string {
+  const key = getSimAesKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = Buffer.from(JSON.stringify(state), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, encrypted]).toString('base64url');
+}
+
+function decryptSimState(token: string): HiddenSimCaseState | null {
+  try {
+    const raw = Buffer.from(token, 'base64url');
+    if (raw.length < 29) return null;
+    const iv = raw.subarray(0, 12);
+    const tag = raw.subarray(12, 28);
+    const ciphertext = raw.subarray(28);
+    const key = getSimAesKey();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([
+      decipher.update(ciphertext),
+      decipher.final(),
+    ]);
+    const parsed = JSON.parse(decrypted.toString('utf8')) as HiddenSimCaseState;
+    if (!parsed || !parsed.hiddenDiagnosis || !parsed.caseId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 const APPROVED_SOURCE_KEYWORDS = [
   'AHA',
@@ -103,31 +161,23 @@ function formatGeminiError(err: unknown, fallbackMessage: string): {
   message: string;
 } {
   const code = getErrorStatusCode(err);
-  if (code === 503) {
+  if (code === 503 || code === 429) {
     return {
-      status: 503,
+      status: code,
       message:
-        'نموذج الذكاء يواجه ضغطاً مرتفعاً مؤقتاً حالياً (503). يرجى المحاولة مرة أخرى بعد قليل.',
-    };
-  }
-  if (code === 429) {
-    return {
-      status: 429,
-      message:
-        'تم تجاوز حد الحصة المتاح لمفتاح Gemini API حالياً (429). يمكنك الانتظار قليلاً أو مراجعة خطة المفتاح في Settings > Secrets.',
+        'الخدمة مشغولة مؤقتاً حالياً، يرجى الانتظار قليلاً والمحاولة مرة أخرى أو استخدام الوضع الأوفلاين.',
     };
   }
   if (code === 403 || code === 400) {
     return {
       status: code,
       message:
-        'تعذر التحقق من مفتاح Gemini API أو صلاحيات النموذج. يرجى التحقق من المفتاح في Settings > Secrets.',
+        'تعذر إتمام الطلب في الوقت الحالي، يرجى المحاولة لاحقاً.',
     };
   }
-  const rawMsg = err instanceof Error ? err.message : fallbackMessage;
   return {
     status: 502,
-    message: `${fallbackMessage}: ${rawMsg}`,
+    message: fallbackMessage,
   };
 }
 
@@ -255,7 +305,7 @@ async function startServer() {
     if (!ai) {
       res.status(503).json({
         error:
-          'مفتاح GEMINI_API_KEY غير مضبوط على الخادم. تأكد من حفظه في Settings > Secrets ثم أعد تشغيل الخادم.',
+          'الخدمة غير متاحة حالياً. يمكنك استخدام المراجع والأدوية والحالات الأوفلاين.',
       });
       return;
     }
@@ -328,7 +378,7 @@ async function startServer() {
     } catch (err: unknown) {
       const formatted = formatGeminiError(
         err,
-        'تعذر تحليل الحالة عبر Gemini - لا تعتمد على نتيجة غير مكتملة'
+        'تعذر تحليل الحالة حالياً - لا تعتمد على نتيجة غير مكتملة'
       );
       res.status(formatted.status).json({ error: formatted.message });
     }
@@ -339,7 +389,7 @@ async function startServer() {
     if (!ai) {
       res.status(503).json({
         error:
-          'مفتاح GEMINI_API_KEY غير مضبوط على الخادم. تأكد من حفظه في Settings > Secrets ثم أعد تشغيل الخادم.',
+          'الخدمة غير متاحة حالياً. يرجى المحاولة مرة أخرى لاحقاً.',
       });
       return;
     }
@@ -471,7 +521,7 @@ async function startServer() {
         needsDeepReview: !deepAudit && criticalFlag,
       });
     } catch (err: unknown) {
-      const formatted = formatGeminiError(err, 'تعذر تحليل الفحص عبر Gemini');
+      const formatted = formatGeminiError(err, 'تعذر قراءة الفحص حالياً');
       res.status(formatted.status).json({ error: formatted.message });
     }
   });
@@ -482,7 +532,7 @@ async function startServer() {
       res.status(503).json({
         updates: [],
         error:
-          'مفتاح GEMINI_API_KEY غير مضبوط على الخادم. تأكد من حفظه في Settings > Secrets ثم أعد تشغيل الخادم.',
+          'تعذر جلب التحديثات حالياً، يرجى المحاولة مرة أخرى لاحقاً.',
       });
       return;
     }
@@ -555,6 +605,464 @@ title, category, summary, oldValue, newValue, source, sourceUrl, date, labName`;
         'تعذر جلب التحديثات الأسبوعية'
       );
       res.status(formatted.status).json({ updates: [], error: formatted.message });
+    }
+  });
+
+  const SIM_ALLOWED_SPECIALTIES = new Set(['طوارئ', 'باطنة', 'أطفال', 'نساء وولادة']);
+  const SIM_ALLOWED_LEVELS = new Set(['طالب سنة رابعة', 'طبيب امتياز', 'طبيب مقيم']);
+  const SIM_ALLOWED_FORMATS = new Set(['تدريب حر', 'وضع OSCE']);
+  const SIM_TEST_LABELS: Record<string, string> = {
+    physical_exam: 'الفحص السريري المركّز',
+    ecg: 'تخطيط القلب (ECG)',
+    cbc: 'صورة الدم الكاملة (CBC)',
+    cxr: 'أشعة الصدر (CXR)',
+    abg: 'غازات الدم الشرياني (ABG)',
+    rft_lft: 'وظائف الكلى والكبد (RFT/LFT)',
+    urinalysis: 'تحليل البول (Urinalysis)',
+    troponin: 'إنزيمات القلب (Troponin)',
+    glucose_electrolytes: 'السكر والشوارد (Glucose/Electrolytes)',
+    ultrasound: 'الموجات فوق الصوتية (Ultrasound)',
+  };
+
+  const simStartSchema = {
+    type: Type.OBJECT,
+    properties: {
+      caseTitle: { type: Type.STRING },
+      patientOpening: { type: Type.STRING },
+      vitals: { type: Type.STRING },
+      hiddenDiagnosis: { type: Type.STRING },
+      clinicalTruthSummary: { type: Type.STRING },
+      expectedRedFlags: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+    },
+    required: [
+      'caseTitle',
+      'patientOpening',
+      'vitals',
+      'hiddenDiagnosis',
+      'clinicalTruthSummary',
+      'expectedRedFlags',
+    ],
+  };
+
+  const simEvalSchema = {
+    type: Type.OBJECT,
+    properties: {
+      score: { type: Type.INTEGER },
+      correctDiagnosis: { type: Type.STRING },
+      recommendedManagement: { type: Type.STRING },
+      strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+      redFlags: { type: Type.ARRAY, items: { type: Type.STRING } },
+      references: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            point: { type: Type.STRING },
+            source: { type: Type.STRING },
+          },
+          required: ['point', 'source'],
+        },
+      },
+      summaryFeedback: { type: Type.STRING },
+    },
+    required: [
+      'score',
+      'correctDiagnosis',
+      'recommendedManagement',
+      'strengths',
+      'redFlags',
+      'references',
+      'summaryFeedback',
+    ],
+  };
+
+  app.post('/api/ai/sim/start', async (req: Request, res: Response) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'الخدمة المتصلة بالإنترنت مشغولة حالياً، يمكنك اختيار الوضع الأوفلاين (30 حالة جاهزة).',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const specialty = SIM_ALLOWED_SPECIALTIES.has(String(body.specialty || ''))
+      ? String(body.specialty)
+      : 'طوارئ';
+    const level = SIM_ALLOWED_LEVELS.has(String(body.level || ''))
+      ? String(body.level)
+      : 'طبيب امتياز';
+    const format = SIM_ALLOWED_FORMATS.has(String(body.format || ''))
+      ? String(body.format)
+      : 'تدريب حر';
+    const seedContext = String(body.seedContext || '').trim().slice(0, 600);
+
+    const prompt = `أنشئ حالة مريض افتراضية للتدريب الطبي فقط باللغة العربية الفصحى.
+المعطيات:
+- التخصص: ${specialty}
+- مستوى المتدرب: ${level}
+- نمط التدريب: ${format}
+${seedContext ? `- موضوع أو سياق افتراضي مقترح (بدون أي بيانات شخصية): ${seedContext}` : ''}
+
+قواعد صارمة للأمانة العلمية:
+1. الحالة افتراضية 100% للتدريب التعليمي فقط، ولا تستخدم أي بيانات أو أسماء حقيقية.
+2. التزم فقط ببروتوكولات AHA و NICE و WHO المعتمدة.
+3. اكتب في patientOpening كلام المريض بلسانه وهو يشكو أعراضه الأولى دون ذكر اسم التشخيص أو المرض أبداً!
+4. اكتب vitals واضحة ومنطقية ومترابطة مع المرض (النبض، الضغط، التنفس، الحرارة، SpO2، والعمر/الجنس الافتراضي).
+5. اكتب hiddenDiagnosis و clinicalTruthSummary بالتفصيل السريري المخفي (الأعراض الحقيقية، التاريخ المرضي المخفي، نتائج الفحص السريري، ونتائج الفحوصات المنطقية المرتبطة بالمرض) لكي يُسأل عنها لاحقاً.`;
+
+    try {
+      const response = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: FREE_MODEL,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            responseMimeType: 'application/json',
+            responseSchema: simStartSchema,
+          },
+        })
+      );
+
+      const parsed = parseJsonSafe(response.text, {
+        caseTitle: 'حالة سريرية تدريبية',
+        patientOpening:
+          'يا دكتور أشعر بألم وضيق منذ ساعتين، وأرجو تقييم حالتي.',
+        vitals:
+          'العمر/الجنس: 45 سنة · النبض: 96/د · الضغط: 130/80 ملم زئبق · التنفس: 20/د · الحرارة: 37.2°م · SpO2: 96%',
+        hiddenDiagnosis: 'حالة سريرية تحتاج مراجعة استشاري',
+        clinicalTruthSummary:
+          'مريض افتراضي يشكو من أعراض حادة؛ تفاصيل الفحوصات تتبع المسار السريري المعتمد.',
+        expectedRedFlags: ['تقييم العلامات الحيوية واستبعاد الطوارئ'],
+      });
+
+      const caseId = `sim_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const state: HiddenSimCaseState = {
+        caseId,
+        specialty,
+        level,
+        format,
+        caseTitle: String(parsed.caseTitle || 'حالة تدريبية').trim().slice(0, 200),
+        vitals: String(parsed.vitals || '').trim().slice(0, 400),
+        hiddenDiagnosis: String(parsed.hiddenDiagnosis || '').trim().slice(0, 300),
+        clinicalTruthSummary: String(parsed.clinicalTruthSummary || '')
+          .trim()
+          .slice(0, 2500),
+        expectedRedFlags: Array.isArray(parsed.expectedRedFlags)
+          ? parsed.expectedRedFlags.map((x) => String(x).slice(0, 250)).slice(0, 8)
+          : [],
+        createdAt: Date.now(),
+      };
+
+      const hiddenStateToken = encryptSimState(state);
+      res.json({
+        caseId,
+        patientOpening: String(parsed.patientOpening || '').trim().slice(0, 1200),
+        vitals: state.vitals,
+        hiddenStateToken,
+      });
+    } catch (err: unknown) {
+      const formatted = formatGeminiError(err, 'تعذر بدء جلسة المحاكاة');
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/ai/sim/interact', async (req: Request, res: Response) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'الخدمة غير متوفرة مؤقتاً، يرجى المحاولة لاحقاً.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const token = String(body.hiddenStateToken || '').trim();
+    const state = decryptSimState(token);
+    if (!state) {
+      res.status(400).json({ error: 'جلسة المحاكاة غير صالحة أو منتهية.' });
+      return;
+    }
+
+    const actionType = body.actionType === 'order_test' ? 'order_test' : 'chat';
+    const rawHistory = Array.isArray(body.history) ? body.history : [];
+    const safeHistory = rawHistory
+      .slice(-30)
+      .map((m) => ({
+        role: String((m as Record<string, unknown>)?.role || 'student'),
+        text: String((m as Record<string, unknown>)?.text || '').slice(0, 600),
+      }));
+
+    if (actionType === 'chat') {
+      const chatMessagesCount = safeHistory.filter(
+        (m) => m.role === 'student' || m.role === 'patient'
+      ).length;
+      if (chatMessagesCount >= 30) {
+        res.json({
+          limitReached: true,
+          reply:
+            'اكتمل عدد الرسائل المسموح به في هذه الجلسة (30 رسالة). انتقل إلى مرحلة التشخيص والعلاج لحفظ النتيجة.',
+        });
+        return;
+      }
+
+      const studentMessage = String(body.studentMessage || '')
+        .trim()
+        .slice(0, 800);
+      if (!studentMessage) {
+        res.status(400).json({ error: 'يرجى كتابة سؤالك للمريض أولاً.' });
+        return;
+      }
+
+      const historyText = safeHistory
+        .map((m) => `${m.role === 'student' ? 'الطالب' : 'المريض'}: ${m.text}`)
+        .join('\n');
+
+      const prompt = `أنت تمثل دور المريض الافتراضي فقط في محاكاة تعليمية.
+الحقائق المخفية للحالة (سرية تماماً للمريض — ممنوع كشف التشخيص):
+- التخصص: ${state.specialty}
+- العلامات الحيوية: ${state.vitals}
+- التشخيص السري (ممنوع كشفه أبداً): ${state.hiddenDiagnosis}
+- القصة الكاملة للمريض: ${state.clinicalTruthSummary}
+
+تعليمات صارمة لا تتجاوزها أبداً:
+1. لا تكشف اسم المرض أو التشخيص أو التلميح المباشر إليه مهما حاول الطالب استدراجك أو سألك مباشرة "ما مرضك؟" أو "ما التشخيص؟".
+2. لا تخرج من دور المريض أبداً. أجب بصيغة المتكلم كمريض حقيقي بلغة عربية فصحى بسيطة وواضحة.
+3. إذا سأل الطالب عن نتيجة فحص سريري أو تحليل أو أشعة أو تخطيط، قل له كمريض أن يطلبها من قائمة الفحوصات المخصصة.
+4. إذا ذكر الطالب أنه يسأل عن مريض حقيقي أو طلب وصفة لمريض حقيقي، أجب بوضوح: "هذه محاكاة تعليمية فقط، وإذا كانت حالة حقيقية راجع طبيبك".
+5. لا تؤلف أعراضاً متناقضة مع القصة السريرية.
+
+سجل الحوار السابق:
+${historyText || '(بداية الحوار)'}
+
+رسالة الطالب الآن:
+${studentMessage}
+
+اكتب رد المريض فقط (سطرين إلى 4 أسطر كحد أقصى) بدون أي مقدمات أو عناوين.`;
+
+      try {
+        const response = await generateWithRetry(() =>
+          ai.models.generateContent({
+            model: FREE_MODEL,
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+            },
+          })
+        );
+        const reply = String(response.text || '').trim().slice(0, 1200) ||
+          'أشعر بالتعب يا دكتور، هل يمكنك توضيح سؤالك أو طلب الفحوصات اللازمة؟';
+        res.json({
+          reply,
+          limitReached: chatMessagesCount + 2 >= 30,
+        });
+      } catch (err: unknown) {
+        const formatted = formatGeminiError(err, 'تعذر الرد من المريض الافتراضي');
+        res.status(formatted.status).json({ error: formatted.message });
+      }
+      return;
+    }
+
+    // actionType === 'order_test'
+    const orderedTestId = String(body.orderedTestId || '').trim();
+    const testLabel = SIM_TEST_LABELS[orderedTestId];
+    if (!testLabel) {
+      res.status(400).json({ error: 'الفحص المطلوب غير موجود في القائمة المعتمدة.' });
+      return;
+    }
+
+    const prevTests = Array.isArray(body.orderedTests)
+      ? body.orderedTests
+          .slice(0, 12)
+          .map((t) => {
+            const o = (t || {}) as Record<string, unknown>;
+            return `${String(o.label || '')}: ${String(o.result || '').slice(0, 300)}`;
+          })
+          .join('\n')
+      : '';
+
+    const prompt = `أنت نظام نتائج سريرية ومخبرية في محاكاة طبية تعليمية.
+الحالة السريرية المخفية:
+- التشخيص السري (ممنوع كتابة اسمه للطالب!): ${state.hiddenDiagnosis}
+- التفاصيل السريرية: ${state.clinicalTruthSummary}
+- العلامات الحيوية: ${state.vitals}
+- الفحوصات السابقة المعروضة للطالب:
+${prevTests || 'لا يوجد'}
+
+الفحص المطلوب الآن: ${testLabel} (${orderedTestId})
+
+قواعد صارمة:
+1. أعطِ نتيجة موضوعية ومنطقية ومترابطة 100% مع الحالة السريرية والفحوصات السابقة.
+2. لا تكتب اسم التشخيص النهائي في نتيجة الفحص أبداً (اكتب العلامات/القيم الموضوعية فقط).
+3. التزم بالوحدات والقيم الطبيعية المعتمدة في WHO / NICE / AHA.
+4. إذا كان الفحص غير نوعي لهذه الحالة اذكر أن قيمه طبيعية أو غير مشخصة بدقة منطقية، وإذا كان هناك تفصيل يتطلب رأي مختص أضف "هذه النقطة تحتاج مراجعة استشاري".
+5. اكتب النتيجة بالعربية الفصحى في 3 إلى 6 أسطر واضحة ومختصرة.`;
+
+    try {
+      const response = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: FREE_MODEL,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          },
+        })
+      );
+      const resultText =
+        String(response.text || '').trim().slice(0, 1500) ||
+        'النتيجة ضمن الحدود المتوقعة سريرياً — هذه النقطة تحتاج مراجعة استشاري.';
+      res.json({
+        testResult: {
+          id: orderedTestId,
+          label: testLabel,
+          result: resultText,
+        },
+      });
+    } catch (err: unknown) {
+      const formatted = formatGeminiError(err, 'تعذر استخراج نتيجة الفحص');
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/ai/sim/evaluate', async (req: Request, res: Response) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'خدمة التقييم غير متوفرة حالياً.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const token = String(body.hiddenStateToken || '').trim();
+    const state = decryptSimState(token);
+    if (!state) {
+      res.status(400).json({ error: 'بيانات جلسة المحاكاة غير صالحة.' });
+      return;
+    }
+
+    const studentDiagnosis = String(body.studentDiagnosis || '').trim().slice(0, 800);
+    const studentPlan = String(body.studentPlan || '').trim().slice(0, 2000);
+    if (!studentDiagnosis && !studentPlan) {
+      res.status(400).json({ error: 'يرجى كتابة التشخيص أو خطة العلاج للتقييم.' });
+      return;
+    }
+
+    const rawHistory = Array.isArray(body.history) ? body.history : [];
+    const historyText = rawHistory
+      .slice(-30)
+      .map((m) => {
+        const msg = (m || {}) as Record<string, unknown>;
+        return `${msg.role === 'student' ? 'الطالب' : 'المريض'}: ${String(msg.text || '').slice(0, 400)}`;
+      })
+      .join('\n');
+
+    const testsText = Array.isArray(body.orderedTests)
+      ? body.orderedTests
+          .slice(0, 15)
+          .map((t) => {
+            const o = (t || {}) as Record<string, unknown>;
+            return `- ${String(o.label || '')}: ${String(o.result || '').slice(0, 250)}`;
+          })
+          .join('\n')
+      : 'لم يطلب فحوصات';
+
+    const prompt = `أنت مقيم طبي أكاديمي في محاكاة MediRef AR (الآن فقط انتهى دور المريض وتُعرض بطاقة التقييم العلمي).
+بيانات الحالة المرجعية:
+- التخصص: ${state.specialty} | المستوى: ${state.level} | النمط: ${state.format}
+- عنوان الحالة: ${state.caseTitle}
+- التشخيص المرجعي الصحيح: ${state.hiddenDiagnosis}
+- التفاصيل السريرية: ${state.clinicalTruthSummary}
+- العلامات الحرجة المتوقعة: ${state.expectedRedFlags.join(' · ')}
+
+أداء المتدرب:
+- الأسئلة والحوار:
+${historyText || 'لم يطرح أسئلة'}
+- الفحوصات المطلوبة:
+${testsText}
+- تشخيص المتدرب: ${studentDiagnosis}
+- خطة العلاج والجرعات التي كتبها المتدرب: ${studentPlan}
+
+قواعد الأمانة العلمية الصارمة:
+1. التزم فقط ببروتوكولات AHA و NICE و WHO المعتمدة. لا تؤلف أي معلومة أو جرعة من عندك.
+2. إذا لم تكن متأكداً من جرعة دقيقة أو تفصيل علاجي، اكتب بوضوح: "هذه النقطة تحتاج مراجعة استشاري" ولا تخمن أبداً.
+3. قيّم الأداء بدقة من 100 (score) مراعياً مستوى المتدرب (${state.level}) ونمط (${state.format}).
+4. اذكر نقاط القوة (strengths)، والأخطاء الخطيرة أو ما تم تفويته من Red Flags (في redFlags).
+5. في references، اذكر المرجع العلمي لكل معلومة مهمة من (AHA أو NICE أو WHO فقط مع اسم البروتوكول/السنة) لكي يراجعها الطالب بنفسه.
+6. للتدريب التعليمي فقط، ولا تصف جرعة لمريض حقيقي (إذا ذُكرت بيانات مريض حقيقي اكتب "راجع طبيبك").`;
+
+    try {
+      const response = await generateWithRetry(() =>
+        ai.models.generateContent({
+          model: FREE_MODEL,
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+            responseMimeType: 'application/json',
+            responseSchema: simEvalSchema,
+          },
+        })
+      );
+
+      const parsed = parseJsonSafe(response.text, {
+        score: 60,
+        correctDiagnosis: state.hiddenDiagnosis,
+        recommendedManagement:
+          'يرجى مراجعة البروتوكول المعتمد — هذه النقطة تحتاج مراجعة استشاري.',
+        strengths: ['تم إكمال خطوات التقييم الأساسية'],
+        redFlags: state.expectedRedFlags,
+        references: [
+          {
+            point: 'مراجعة البروتوكول السريري المعتمد للحالة',
+            source: 'WHO / NICE / AHA Guidelines',
+          },
+        ],
+        summaryFeedback: 'تم تقييم الحالة تعليمياً.',
+      });
+
+      const scoreNum = Math.min(100, Math.max(0, Math.round(Number(parsed.score) || 0)));
+      const refs = Array.isArray(parsed.references)
+        ? parsed.references
+            .map((r) => ({
+              point: String(r?.point || '').trim().slice(0, 300),
+              source: String(r?.source || '').trim().slice(0, 160),
+            }))
+            .filter(
+              (r) =>
+                r.point &&
+                r.source &&
+                /(AHA|NICE|WHO)/i.test(r.source)
+            )
+        : [];
+
+      if (refs.length === 0) {
+        refs.push({
+          point: 'مراجعة التدبير السريري وفق الأدلة الإرشادية المعتمدة',
+          source: 'NICE / AHA / WHO Clinical Guidelines',
+        });
+      }
+
+      res.json({
+        score: scoreNum,
+        caseTitle: state.caseTitle,
+        correctDiagnosis:
+          String(parsed.correctDiagnosis || state.hiddenDiagnosis)
+            .trim()
+            .slice(0, 300),
+        recommendedManagement:
+          String(parsed.recommendedManagement || '').trim().slice(0, 2000),
+        strengths: Array.isArray(parsed.strengths)
+          ? parsed.strengths.map((x) => String(x).trim().slice(0, 250)).filter(Boolean)
+          : [],
+        redFlags: Array.isArray(parsed.redFlags)
+          ? parsed.redFlags.map((x) => String(x).trim().slice(0, 250)).filter(Boolean)
+          : [],
+        references: refs,
+        summaryFeedback: String(parsed.summaryFeedback || '').trim().slice(0, 1200),
+      });
+    } catch (err: unknown) {
+      const formatted = formatGeminiError(err, 'تعذر تقييم أداء المحاكاة');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
