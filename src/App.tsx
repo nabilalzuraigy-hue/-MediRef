@@ -25,6 +25,7 @@ import { PatientsScreen } from './components/PatientsScreen';
 import { CalculatorScreen } from './components/CalculatorScreen';
 import { MedicalNewsScreen } from './components/MedicalNewsScreen';
 import { MediRefIcon } from './components/MediRefIcon';
+import { PWAInstallBanner } from './components/PWAInstallBanner';
 import { checkFirestoreConnection } from './firebase';
 import {
   FirestoreUserService,
@@ -540,6 +541,7 @@ export function App() {
 
         {/* Active Workspace */}
         <main className="flex-1 p-4 md:p-6 lg:p-8 max-w-6xl w-full mx-auto">
+          <PWAInstallBanner />
           {activeTab === 'home' && (
             <HomeScreen
               unreadUpdates={unreadUpdates}
