@@ -126,7 +126,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
                     أهلا بك دكتور - تسجيل سريع
                   </h2>
                   <p className="text-sm text-slate-600 mt-0.5">
-                    تمت الموافقة على الأمانة العلمية · تجربة مجانية لمدة 15 يوم
+                    تمت الموافقة على الأمانة العلمية · تجربة مجانية شاملة
                   </p>
                 </div>
                 <button
