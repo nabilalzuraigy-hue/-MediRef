@@ -208,7 +208,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess }) => {
                     <span>جاري تجهيز الحساب...</span>
                   </>
                 ) : (
-                  <span>دخول وبدء التجربة المجانية (15 يوم)</span>
+                  <span>دخول وبدء التجربة المجانية</span>
                 )}
               </button>
 

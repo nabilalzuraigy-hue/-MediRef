@@ -406,10 +406,10 @@ export function App() {
               )}
               <p className="font-mono tabular-nums text-slate-500 mt-0.5">
                 {isSubscribed
-                  ? `حساب مفعل · باقي ${daysLeft} يوم`
+                  ? 'حساب مفعل'
                   : offlineLocked
                   ? 'الوضع الأوفلاين المجاني'
-                  : `تجربة مجانية · باقي ${daysLeft} يوم`}
+                  : 'تجربة مجانية'}
               </p>
               {!isSubscribed && (
                 <button
@@ -506,10 +506,10 @@ export function App() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono tabular-nums text-slate-500">
                     {isSubscribed
-                      ? `حساب مفعل · باقي ${daysLeft} يوم`
+                      ? 'حساب مفعل'
                       : offlineLocked
                       ? 'الوضع الأوفلاين المجاني'
-                      : `تجربة مجانية · باقي ${daysLeft} يوم`}
+                      : 'تجربة مجانية'}
                   </span>
                   <button
                     type="button"

@@ -35,7 +35,7 @@ const KEYS = {
   gamificationPrefix: 'mediref_gamification_v1_',
 } as const;
 
-export const TRIAL_DAYS = 15;
+export const TRIAL_DAYS = 30;
 export const DAILY_TRIAL_LIMIT_MESSAGE =
   'التجربة المجانية تسمح بمرة واحدة فقط اليوم، يمكنك المحاولة غدا';
 
